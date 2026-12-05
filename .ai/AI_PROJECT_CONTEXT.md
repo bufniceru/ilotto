@@ -4,7 +4,9 @@
 
 iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. The planned application interface is a local CLI for researchers and contributors who want to validate history, run experiments, inspect forecasts, and reproduce results.
 
-The current package provides `from ilotto.models import LottoLSTM`, ported from the standalone `lotto_ltsm` model at revision `af6d444`. The caller supplies a tensor shaped `(batch, sequence_length, input_size)`. The model returns logits shaped `(batch, 49)`, with columns ordered by number from 1 through 49.
+The package provides `from ilotto.models import LottoLSTM`, ported from the standalone `lotto_ltsm` model at revision `af6d444`. The caller supplies a tensor shaped `(batch, sequence_length, input_size)`. The model returns logits shaped `(batch, 49)`, with columns ordered by number from 1 through 49.
+
+The CLI reconciles local history with the official monthly archive, replays a verified snapshot with one fresh fit per eligible date, and prepares report tables from saved results. The [project README](../README.md) describes the workflow and Excel export.
 
 Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 
@@ -30,4 +32,4 @@ On the current Windows workspace, the reference checkouts are at `D:\code_py\lot
 
 ## Open choices
 
-Confirm the historical data source and reuse terms, the training settings, and the intended public CLI and saved-run formats during implementation. Record durable choices in the [decision log](AI_DECISION_LOG.md).
+The official Romanian Lottery archive is the reference for historical backtests. Resolve source conflicts with official evidence and preserve a separate verified snapshot. Record durable choices in the [decision log](AI_DECISION_LOG.md).

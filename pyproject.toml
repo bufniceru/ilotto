@@ -5,9 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "ilotto"
 version = "0.1.0"
-description = "Standalone PyTorch LSTM for Romanian Lotto 6/49 research"
+description = "PyTorch LSTM experiments and walk-forward backtests for Romanian Lotto 6/49"
 requires-python = ">=3.12"
-dependencies = ["torch>=2.7,<3"]
+dependencies = ["PyYAML>=6,<7", "torch>=2.7,<3"]
+
+[project.scripts]
+ilotto = "ilotto.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.3"]

@@ -12,6 +12,10 @@ Accepted on 2026-12-05 from the project owner's selection of the LSTM-first CLI 
 
 Accepted on 2026-12-05 from the project owner's choice of core guidance at launch. Maintain a single shared [AGENTS.md](../AGENTS.md) at the root and import it from [CLAUDE.md](../CLAUDE.md). Use the [.ai index](AI_RULES.md) for task-specific guidance. The [integration guide](AI_INTEGRATION_INSTRUCTIONS.md) explains how to verify discovery.
 
+### DEC-008 — Require verified draw history for backtests
+
+Accepted on 2026-12-05 from the project owner's request to reconcile every draw before replay. Publish a new, fingerprinted snapshot from the Lottery's monthly archive and use official bulletins for ambiguous same-day order. The first experiment uses full frequency windows, refits on each eligible date, and selects the holdout feature set by development Brier score.
+
 ## Inherited template identifiers
 
 The initial documentation template assigned these identifiers. They remain reserved for historical reference.
