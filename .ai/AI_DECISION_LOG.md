@@ -12,6 +12,10 @@ Accepted on 2026-12-05 from the project owner's selection of the LSTM-first CLI 
 
 Accepted on 2026-12-05 from the project owner's choice of core guidance at launch. Maintain a single shared [AGENTS.md](../AGENTS.md) at the root and import it from [CLAUDE.md](../CLAUDE.md). Use the [.ai index](AI_RULES.md) for task-specific guidance. The [integration guide](AI_INTEGRATION_INSTRUCTIONS.md) explains how to verify discovery.
 
+### DEC-008 — Replay dispersion with fresh daily fits
+
+Accepted on 2026-12-05 from the project owner's choices for history and training. Use the archived official chronology and fill gaps within the supplied history's date range. Fit both occurrence and occurrence plus dispersion from scratch for each eligible date. A saved run binds the archive evidence, feature columns, settings, and date-level forecasts so Excel can be regenerated independently of training. See the [Excel creation guide](../docs/dispersion-excel.md).
+
 ## Inherited template identifiers
 
 The initial documentation template assigned these identifiers. They remain reserved for historical reference.

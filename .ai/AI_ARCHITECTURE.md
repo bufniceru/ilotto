@@ -7,7 +7,7 @@ Start with one importable Python application and a thin local CLI. Keep the rese
 | Boundary | Responsibility |
 | --- | --- |
 | History | Parse inputs, validate draw identities and number ranges, keep chronology and dataset provenance |
-| Features | Build occurrence, freshness, and chronological input windows using a documented feature schema |
+| Features | Build occurrence and dispersion rows and chronological input windows using a documented feature schema |
 | Modeling | Fit the LSTM, handle model and feature compatibility, and return a forecast from a specified cutoff |
 | Evaluation | Own time-based splits, walk-forward scoring, baseline generation, and comparison metrics |
 | Run artifacts and reporting | Persist effective settings, model or evaluation outputs, and summaries with a run identity |

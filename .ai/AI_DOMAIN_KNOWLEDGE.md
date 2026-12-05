@@ -11,6 +11,7 @@
 
 - The target is the draw being forecast or evaluated. The cutoff is exclusive. Eligible history precedes it.
 - Occurrence records whether each number appeared in an observed draw. Freshness counts the completed draws since a number last appeared, as of the feature's cutoff. Give numbers unseen in the available history an explicit, consistently handled state.
+- Dispersion describes the sorted winning numbers. The dispersion replay uses linear gaps, fair-standardized ranks, and proximity and cluster statistics at 1, 2, 3, and 5, plus movement from the preceding verified draw. Record the circular wrap separately for analysis and use official order for same-date observations.
 - A training sample pairs a window of earlier observations with a later target. Apply the same feature definitions and number ordering at training and inference.
 - Use only pre-cutoff observations for features, model fitting, normalization, and tuning. In walk-forward evaluation, set the cutoff to the start of the target date. Make and record that day's forecasts from earlier dates, then add its outcomes to the history available for future forecasts.
 

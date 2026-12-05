@@ -2,16 +2,18 @@
 
 ## Product and current state
 
-iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. The planned application interface is a local CLI for researchers and contributors who want to validate history, run experiments, inspect forecasts, and reproduce results.
+iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. Researchers can use the local CLI to replay a reconciled history, compare input sets, and rebuild a workbook from a saved run.
 
 The current package provides `from ilotto.models import LottoLSTM`, ported from the standalone `lotto_ltsm` model at revision `af6d444`. The caller supplies a tensor shaped `(batch, sequence_length, input_size)`. The model returns logits shaped `(batch, 49)`, with columns ordered by number from 1 through 49.
+
+`ilotto backtest` compares 49 occurrence inputs with 84 occurrence and dispersion inputs. It uses the official date and draw order in a locally archived reconciliation, with an inclusive replay end date. `ilotto report-data` creates tables for the [Excel workflow](../docs/dispersion-excel.md).
 
 Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 
 ## First version
 
 1. Load and validate historical draw records with traceable provenance and chronological order.
-2. Build causal occurrence and freshness features and train an LSTM on historical windows.
+2. Build causal occurrence and dispersion features and train an LSTM on historical windows. The `freshness_implementation` branch contains the earlier freshness experiment.
 3. Produce next-draw estimates for the 49 numbers and generate valid six-number tickets.
 4. Evaluate forecasts chronologically, including walk-forward backtests, with fair-draw probability and ticket baselines.
 5. Save enough information to inspect or rerun an experiment, including the dataset identity, configuration, cutoffs, seed, and metrics.
@@ -30,4 +32,4 @@ On the current Windows workspace, the reference checkouts are at `D:\code_py\lot
 
 ## Open choices
 
-Confirm the historical data source and reuse terms, the training settings, and the intended public CLI and saved-run formats during implementation. Record durable choices in the [decision log](AI_DECISION_LOG.md).
+Record decisions about future data sources, input sets, and changes to the CLI or saved runs in the [decision log](AI_DECISION_LOG.md).

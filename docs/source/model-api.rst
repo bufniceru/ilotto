@@ -7,6 +7,10 @@ Import the model with ``from ilotto.models import LottoLSTM``. It processes
 caller-supplied sequences with a batch-first PyTorch LSTM, then applies dropout
 and a linear layer to the final time step.
 
+Use the :ref:`synthetic example <synthetic-model-example>` to check the
+tensor interface. The :doc:`implementation-design` explains how the replay
+prepares its two input widths and scores the resulting forecasts.
+
 .. py:class:: LottoLSTM(input_size, hidden_size=16, num_layers=1, dropout=0.1)
    :canonical: ilotto.models.lstm.LottoLSTM
 
