@@ -1,6 +1,6 @@
 # iLotto project instructions
 
-iLotto is a new Python CLI for research on Romanian Lotto 6/49. The first version validates historical draws, trains a CPU-first LSTM, generates next-draw forecasts and six-number tickets, and evaluates them against uniform baselines. The workspace currently contains project guidance. Treat the architecture and toolchain described here as the starting design for implementation.
+iLotto is a Python project for research on Romanian Lotto 6/49. The current package exposes the standalone PyTorch `LottoLSTM` from `ilotto.models`. It accepts caller-supplied sequence tensors and returns 49 logits. The planned CLI will validate draw history, train the model, generate forecasts and tickets, and evaluate them against uniform baselines.
 
 ## Standing rules
 

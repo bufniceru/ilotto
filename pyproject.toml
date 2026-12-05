@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ilotto"
+version = "0.1.0"
+description = "Standalone PyTorch LSTM for Romanian Lotto 6/49 research"
+requires-python = ">=3.12"
+dependencies = ["torch>=2.7,<3"]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+docs = ["sphinx>=9.1.1,<10", "sphinx-rtd-theme>=3.1,<4"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ilotto"]
+
+[tool.uv]
+cache-dir = ".uv-cache"
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'", "sys_platform == 'darwin'"]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"

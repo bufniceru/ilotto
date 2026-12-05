@@ -2,7 +2,9 @@
 
 ## Product and contributor guidance
 
-When the application is scaffolded, document the initial CLI workflow in the project README. Keep setup and examples tied to the supported Python environment and actual commands. Use clearly labeled, synthetic examples that can run with disposable output paths.
+The [Sphinx documentation](../docs/source/index.rst) covers the model and completed implementation milestones. Use the build command in [README.md](../README.md) to verify changes to the site.
+
+When the CLI is implemented, document its initial workflow in the project README. Keep setup and examples tied to the supported Python environment and actual commands. Use clearly labeled, synthetic examples that can run with disposable output paths.
 
 For changes that affect users or experiments, update the applicable command help, input or output format reference, configuration notes, and migration instructions. Explain what data is accepted, how draw identity and chronological order are determined, what outputs are written, and which errors require action.
 

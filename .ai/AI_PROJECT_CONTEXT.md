@@ -2,9 +2,11 @@
 
 ## Product and current state
 
-iLotto is a Python application for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. Its first interface is a local CLI. The intended users are researchers and contributors who want to validate history, run experiments, inspect forecasts, and reproduce results.
+iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. The planned application interface is a local CLI for researchers and contributors who want to validate history, run experiments, inspect forecasts, and reproduce results.
 
-As of 2026-12-05, the iLotto workspace contains Markdown guidance. The workflows below describe the first version's design. Verify available commands, paths, and formats against the implementation as it takes shape.
+The current package provides `from ilotto.models import LottoLSTM`, ported from the standalone `lotto_ltsm` model at revision `af6d444`. The caller supplies a tensor shaped `(batch, sequence_length, input_size)`. The model returns logits shaped `(batch, 49)`, with columns ordered by number from 1 through 49.
+
+Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 
 ## First version
 
@@ -28,4 +30,4 @@ On the current Windows workspace, the reference checkouts are at `D:\code_py\lot
 
 ## Open choices
 
-Confirm the historical data source and reuse terms, the initial model settings, and the intended public CLI and saved-run formats during implementation. Record durable choices in the [decision log](AI_DECISION_LOG.md).
+Confirm the historical data source and reuse terms, the training settings, and the intended public CLI and saved-run formats during implementation. Record durable choices in the [decision log](AI_DECISION_LOG.md).
