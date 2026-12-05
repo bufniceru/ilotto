@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "freshness-20261205T155308Z-94805379",
+  "history_sha256": "00657f6d5db5201ffe3530078b759e860657777f5cc84b0b8a23ade3da3b09e7",
+  "original_sha256": "58a0a3222eb02f1bdf2648a9cf0261a7f668642946b0c66267aa739a997b49fa",
+  "forecasts_sha256": "48a0d866063444f711bbf3f8bf3662ace9b63d0ad7ac6fdca025c30d527aabeb",
+  "synthetic": false,
+  "first_draw": "2019-01-06",
+  "last_draw": "2026-12-03",
+  "draw_count": 811,
+  "selected": "Occurrence",
+  "first_forecast": "2020-12-24",
+  "holdout_start": "2025-05-29",
+  "date_cutoff": "start of the target date in Europe/Bucharest",
+  "features": {
+    "Occurrence": 49,
+    "Frequency": 147,
+    "Age": 245,
+    "EWMA": 294
+  },
+  "half_life_draws": 10,
+  "model": "LottoLSTM",
+  "config": {
+    "windows": [
+      20,
+      100
+    ],
+    "sequence_length": 20,
+    "min_train_targets": 64,
+    "holdout_fraction": 0.2,
+    "hidden_size": 16,
+    "num_layers": 1,
+    "dropout": 0.1,
+    "epochs": 12,
+    "batch_size": 64,
+    "learning_rate": 0.003,
+    "weight_decay": 0.01,
+    "seed": 42,
+    "threads": 4,
+    "bootstrap_samples": 2000,
+    "bootstrap_block_dates": 10
+  },
+  "python": "3.12.8",
+  "torch": "2.15.0+cpu",
+  "device": "cpu",
+  "replay_seconds": 249.3854827000032
+}
