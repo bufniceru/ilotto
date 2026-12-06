@@ -11,6 +11,7 @@ export type Feature = {
   formula: string
   description: string
   width: number
+  source_id?: string | null
 }
 
 export type Variant = { name: string; feature_ids: string[] }
@@ -64,7 +65,10 @@ export type SavedRun = {
   first_draw: string
   last_draw: string
   synthetic: boolean
+  study?: boolean
 }
+
+export type Gain = [difference: number, lower: number | null, upper: number | null]
 
 export type Comparison = SavedRun & {
   ranked: RankedVariant[]
@@ -72,6 +76,10 @@ export type Comparison = SavedRun & {
   fair_hits: number
   config: { seed: number; windows?: [number, number] }
   replay_seconds: number
+  study_details?: {
+    block_dates: number
+    matched_gains: Record<string, { control: string; gains: { mean_hits: Gain; brier: Gain } }>
+  }
 }
 
 type Response<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -79,6 +87,7 @@ export type Bridge = {
   get_setup(): Promise<Setup>
   choose_history(): Promise<Response<Dataset | null>>
   start_comparison(variants: Variant[], metric: Metric): Promise<Response<Job>>
+  start_freshness_study(): Promise<Response<Job>>
   get_status(): Promise<Job>
   cancel_comparison(): Promise<Job>
   list_comparisons(): Promise<Response<SavedRun[]>>

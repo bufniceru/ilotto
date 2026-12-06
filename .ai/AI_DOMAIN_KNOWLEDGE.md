@@ -17,6 +17,7 @@
 - In desktop feature comparisons, assign each input to at most one group. Every group fits its own LSTM and uses the same development dates, holdout dates, and uniform tickets. Rank the development results by mean Brier score or mean top-six hits before scoring the holdout.
 - The batch input sweep compares every nonempty input subset as a separate model. Rank by development mean top-six hits, then score all subsets on the same holdout. Treat the highest observed holdout result across the subsets as exploratory.
 - The freshness experiment uses occurrence, 20- and 100-draw frequencies, scaled age with an unseen mask, an EWMA with a 10-draw half-life, and full-history frequency. The full-history frequency is the number of hits divided by the number of completed draws through the feature row. The report also includes last-hit freshness, which halves every ten completed draws since the last hit.
+- The freshness study tests log-transformed age and training-prefix standardization against matched current encodings. Desktop groups can select these encodings as individual inputs. Pool scaling statistics across training windows, time steps, and numbers within each selected numeric block. Treat results from previously examined holdout dates as diagnostic.
 
 ## Baselines and outcomes
 

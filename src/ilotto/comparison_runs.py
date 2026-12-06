@@ -12,7 +12,7 @@ import torch
 from ilotto.artifacts import staged_run, write_json
 from ilotto.backtest import FAIR_BRIER, FAIR_HITS, TICKET_RANK_WEIGHT, DateForecast, paired_holdout_intervals
 from ilotto.comparison import FeatureComparison, replay_metrics
-from ilotto.features import HALF_LIFE
+from ilotto.features import HALF_LIFE, comparison_feature_catalog
 from ilotto.history import (
     FAIR_PROBABILITY,
     RECONCILIATION_JSON,
@@ -84,6 +84,11 @@ def save_comparison(
 ) -> Path:
     """Publish the complete replay and its provenance in a new run directory."""
     ranked = _ranked_summary(result)
+    chosen = {feature_id for replay in result.ranked for feature_id in replay.variant.feature_ids}
+    encoded_inputs = [
+        asdict(feature) for feature in comparison_feature_catalog(result.config.windows)
+        if feature.source_id is not None and feature.id in chosen
+    ]
     with staged_run(parent, COMPARISON_PREFIX) as (staging, destination):
         snapshot = copy_verified_snapshot(staging, verified)
         bundled = snapshot.name == VERIFIED_JSON
@@ -112,6 +117,7 @@ def save_comparison(
             "metric": result.metric,
             "selected": result.selected.name,
             "ranked": ranked,
+            **({"encoded_inputs": encoded_inputs} if encoded_inputs else {}),
             "fair_probability": FAIR_PROBABILITY,
             "fair_brier": FAIR_BRIER,
             "fair_hits": FAIR_HITS,

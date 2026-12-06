@@ -2,7 +2,7 @@
 
 import math
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from itertools import groupby
@@ -78,6 +78,7 @@ class ReplayInputs:
     windows: Tensor
     training: Tensor
     labels: Tensor
+    standardize_blocks: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +128,15 @@ def prepare_replay(
     features = build_features(
         draws, config.windows, include_full_history_frequency=include_full_history_frequency,
     )
+    return prepare_replay_from_features(draws, config, features)
+
+
+def prepare_replay_from_features(
+    draws: tuple[Draw, ...], config: BacktestConfig, features: FeatureHistory,
+) -> ReplayInputs:
+    """Build causal windows and targets from draw-aligned feature rows."""
+    if features.windows != config.windows or len(features.values) != len(draws):
+        raise ValueError("Feature rows and replay history disagree")
     length = config.sequence_length
     if len(draws) < config.windows[1] + length:
         raise ValueError("History is too short for a complete feature sequence and target")
@@ -173,6 +183,23 @@ def _training_loss(logits: Tensor, labels: Tensor) -> Tensor:
     return marginal_loss + TICKET_RANK_WEIGHT * F.softplus(gaps).mean()
 
 
+def standardize_training_prefix(
+    training: Tensor, forecast: Tensor, blocks: tuple[tuple[int, int], ...],
+) -> tuple[Tensor, Tensor]:
+    """Fit one population mean and scale per numeric column block on training windows."""
+    scaled_training, scaled_forecast = training.clone(), forecast.clone()
+    for start, stop in blocks:
+        train_block = training[..., start:stop]
+        scale, mean = torch.std_mean(train_block.to(torch.float64), correction=0)
+        if scale.item() == 0:
+            scaled_training[..., start:stop].zero_()
+            scaled_forecast[..., start:stop].zero_()
+        else:
+            scaled_training[..., start:stop] = (train_block - mean) / scale
+            scaled_forecast[..., start:stop] = (forecast[..., start:stop] - mean) / scale
+    return scaled_training, scaled_forecast
+
+
 def fit_on_date(
     inputs: ReplayInputs, target: ReplayDate, config: BacktestConfig
 ) -> tuple[tuple[float, ...], int, float]:
@@ -183,6 +210,9 @@ def fit_on_date(
     seed = config.seed + target.day.toordinal()
     train_x = inputs.training[:target.train_count]
     train_y = inputs.labels[:target.train_count]
+    window = inputs.windows[target.window_start].unsqueeze(0)
+    if inputs.standardize_blocks:
+        train_x, window = standardize_training_prefix(train_x, window, inputs.standardize_blocks)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         shuffle = torch.Generator().manual_seed(seed)
@@ -200,7 +230,6 @@ def fit_on_date(
                 optimizer.step()
         model.eval()
         with torch.inference_mode():
-            window = inputs.windows[target.window_start].unsqueeze(0)
             probabilities = fixed_sum_marginals(model(window)[0])
     return probabilities, seed, perf_counter() - started
 
@@ -316,10 +345,19 @@ def paired_holdout_intervals(
             sum(score.hits - score.uniform_hits for score in scores),
             sum(score.hits - FAIR_HITS for score in scores),
         ))
-    count = len(deltas)
-    block_length = min(config.bootstrap_block_dates, count)
     names = ("Brier minus fair", "Log loss minus fair", "Hits minus sampled uniform",
              "Hits minus expected uniform")
+    return moving_block_intervals(deltas, names, config)
+
+
+def moving_block_intervals(
+    deltas: Sequence[tuple[float, ...]], names: tuple[str, ...], config: BacktestConfig,
+) -> list[tuple[str, float, float | None, float | None]]:
+    """Bootstrap dated totals whose first field is the draw count for that date."""
+    if not deltas:
+        return []
+    count = len(deltas)
+    block_length = min(config.bootstrap_block_dates, count)
     rng = random.Random(config.seed + 20_003)
     samples: list[list[float]] = [[] for _ in names]
     for _ in range(config.bootstrap_samples):

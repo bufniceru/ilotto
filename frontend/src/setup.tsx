@@ -1,5 +1,5 @@
 import { FolderOpen, Play, Plus, Trash2 } from "lucide-react"
-import { type Dataset, type Metric, type Setup, type Variant, metricNames } from "./bridge"
+import { type Dataset, type Feature, type Metric, type Setup, type Variant, metricNames } from "./bridge"
 import { Button, Checkbox, Input } from "./ui"
 
 export type Draft = Variant & { key: number }
@@ -19,7 +19,7 @@ function variantProblem(variants: Draft[]): string | null {
 }
 
 export function SetupView({ setup, history, variants, active, metric, busy, pending, onChooseHistory,
-  onSelect, onAdd, onRemove, onRename, onToggle, onMetric, onStart }: {
+  onSelect, onAdd, onRemove, onRename, onToggle, onMetric, onStart, onStartStudy }: {
   setup: Setup
   history: Dataset | null
   variants: Draft[]
@@ -35,6 +35,7 @@ export function SetupView({ setup, history, variants, active, metric, busy, pend
   onToggle(feature: string, checked: boolean): void
   onMetric(metric: Metric): void
   onStart(): void
+  onStartStudy(): void
 }) {
   const variant = variants.find((candidate) => candidate.key === active)
   const width = (input: Variant) => setup.features.reduce(
@@ -55,6 +56,32 @@ export function SetupView({ setup, history, variants, active, metric, busy, pend
   const runSummary = variants.length === 1
     ? "One group will be scored on development and holdout."
     : `${variants.length} groups will be scored on development and holdout.`
+  const encodings = setup.features.filter((feature) => feature.source_id)
+  const originalInputs = setup.features.filter((feature) => !feature.source_id)
+
+  function renderInput(feature: Feature) {
+    const checked = variant?.feature_ids.includes(feature.id) ?? false
+    const otherGroup = inputGroups.get(feature.id)?.find((group) => group.key !== active)
+    const descriptions = [`formula-${feature.id}`, `description-${feature.id}`]
+    if (otherGroup) descriptions.push(`owner-${feature.id}`)
+    return (
+      <li className="feature-row" data-checked={checked} key={feature.id}>
+        <Checkbox key={`${active}-${feature.id}`} id={`check-${feature.id}`} checked={checked}
+          disabled={busy || !variant || Boolean(otherGroup && !checked)}
+          aria-labelledby={`label-${feature.id}`} aria-describedby={descriptions.join(" ")}
+          onCheckedChange={(value) => onToggle(feature.id, value === true)} />
+        <label htmlFor={`check-${feature.id}`} className="feature-text">
+          <span id={`label-${feature.id}`} className="feature-name">{feature.name}</span>
+          <code id={`formula-${feature.id}`}>{feature.formula}</code>
+          <span id={`description-${feature.id}`} className="feature-description">{feature.description}</span>
+          {otherGroup && <span id={`owner-${feature.id}`} className="feature-owner">
+            {checked ? "Also used by" : "Used by"} {otherGroup.name.trim() || "Untitled group"}
+          </span>}
+        </label>
+        <span className="feature-width" aria-label={`${feature.width} inputs`}>{feature.width}</span>
+      </li>
+    )
+  }
 
   return (
     <>
@@ -77,6 +104,14 @@ export function SetupView({ setup, history, variants, active, metric, busy, pend
             ) : <p className="muted">Choose your verified history JSON or YAML snapshot.</p>}
             <Button variant="outline" disabled={busy || pending} onClick={onChooseHistory}>
               <FolderOpen /> {history ? "Change history" : "Choose history"}
+            </Button>
+          </section>
+
+          <section className="panel sidebar-panel" aria-labelledby="freshness-study-title">
+            <h2 id="freshness-study-title">Freshness study</h2>
+            <p className="muted">Test current encoding, log age, and study scaling across three input sets.</p>
+            <Button variant="outline" disabled={!history || busy || pending} onClick={onStartStudy}>
+              <Play /> Run freshness study
             </Button>
           </section>
 
@@ -117,30 +152,13 @@ export function SetupView({ setup, history, variants, active, metric, busy, pend
             </div>
             {variant && <span className="catalog-width"><strong>{width(variant)}</strong> inputs per draw</span>}
           </header>
-          <ul className="feature-list">
-            {setup.features.map((feature) => {
-              const checked = variant?.feature_ids.includes(feature.id) ?? false
-              const otherGroup = inputGroups.get(feature.id)?.find((group) => group.key !== active)
-              const descriptions = [`formula-${feature.id}`, `description-${feature.id}`]
-              if (otherGroup) descriptions.push(`owner-${feature.id}`)
-              return (
-                <li className="feature-row" data-checked={checked} key={feature.id}>
-                  <Checkbox key={`${active}-${feature.id}`} id={`check-${feature.id}`} checked={checked}
-                    disabled={busy || !variant || Boolean(otherGroup && !checked)}
-                    aria-labelledby={`label-${feature.id}`} aria-describedby={descriptions.join(" ")}
-                    onCheckedChange={(value) => onToggle(feature.id, value === true)} />
-                  <label htmlFor={`check-${feature.id}`} className="feature-text">
-                    <span id={`label-${feature.id}`} className="feature-name">{feature.name}</span>
-                    <code id={`formula-${feature.id}`}>{feature.formula}</code>
-                    <span id={`description-${feature.id}`} className="feature-description">{feature.description}</span>
-                    {otherGroup && <span id={`owner-${feature.id}`} className="feature-owner">
-                      {checked ? "Also used by" : "Used by"} {otherGroup.name.trim() || "Untitled group"}
-                    </span>}
-                  </label>
-                  <span className="feature-width" aria-label={`${feature.width} inputs`}>{feature.width}</span>
-                </li>
-              )
-            })}
+          {encodings.length > 0 && <>
+            <h3 className="feature-list-heading" id="study-encodings-title">Study encodings</h3>
+            <ul className="feature-list" aria-labelledby="study-encodings-title">{encodings.map(renderInput)}</ul>
+            <h3 className="feature-list-heading" id="original-inputs-title">Original inputs</h3>
+          </>}
+          <ul className="feature-list" aria-labelledby={encodings.length ? "original-inputs-title" : "catalog-title"}>
+            {originalInputs.map(renderInput)}
           </ul>
         </section>
       </div>

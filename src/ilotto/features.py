@@ -1,7 +1,8 @@
 """Causal per-draw occurrence, frequency, age, and EWMA inputs."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Literal
 
 import torch
 from torch import Tensor
@@ -10,6 +11,7 @@ from ilotto.history import FAIR_PROBABILITY, NUMBERS, Draw
 
 WINDOWS = (20, 100)
 HALF_LIFE = 10
+InputEncoding = Literal["current", "log_age", "study_scaling"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,10 +21,12 @@ class FeatureInput:
     formula: str
     description: str
     width: int = NUMBERS
+    source_id: str | None = None
+    encoding: InputEncoding = "current"
 
 
 def feature_catalog(windows: tuple[int, int] = WINDOWS) -> tuple[FeatureInput, ...]:
-    """Describe the selectable groups in model column order."""
+    """Describe the original inputs in model column order."""
     short, long = windows
     return (
         FeatureInput("occurrence", "Occurrence", "1 if drawn, 0 otherwise",
@@ -46,26 +50,76 @@ FEATURE_IDS = tuple(feature.id for feature in feature_catalog())
 FEATURE_COUNT = sum(feature.width for feature in feature_catalog())
 
 
+def comparison_feature_catalog(windows: tuple[int, int] = WINDOWS) -> tuple[FeatureInput, ...]:
+    """Describe the original inputs and the individually selectable study encodings."""
+    long = windows[1]
+    return (
+        *feature_catalog(windows),
+        FeatureInput(
+            "log_age", "Log last-hit age", "log(1 + age), plus an unseen flag",
+            "Uses the observed draw count as the age lower bound for an unseen number.",
+            width=2 * NUMBERS, source_id="age", encoding="log_age",
+        ),
+        FeatureInput(
+            "study_age", "Standardized log age", "Training-prefix z-score of log(1 + age), plus an unseen flag",
+            "Fits the scale using the training windows at each cutoff. The unseen flag is binary.",
+            width=2 * NUMBERS, source_id="age", encoding="study_scaling",
+        ),
+        FeatureInput(
+            "study_long_frequency", f"Standardized {long}-draw frequency",
+            f"Training-prefix z-score of ({long}-draw frequency − 6/49)",
+            "Centers the rolling frequency on the fair reference and fits the scale before each cutoff.",
+            source_id="long_frequency", encoding="study_scaling",
+        ),
+        FeatureInput(
+            "study_ewma", "Standardized EWMA", "Training-prefix z-score of (EWMA − 6/49)",
+            f"Uses the same {HALF_LIFE}-draw half-life and fits the scale before each cutoff.",
+            source_id="ewma", encoding="study_scaling",
+        ),
+    )
+
+
+_COMPARISON_CATALOG = comparison_feature_catalog()
+# Replacing a source with its study encoding preserves its position in the model.
+_SELECTION_ORDER = tuple(
+    feature.id for source_id in FEATURE_IDS for feature in _COMPARISON_CATALOG
+    if (feature.source_id or feature.id) == source_id
+)
+
+
 def ordered_features(feature_ids: Sequence[str]) -> tuple[str, ...]:
     """Validate a nonempty feature selection and return it in tensor order."""
     if not feature_ids or any(not isinstance(feature_id, str) for feature_id in feature_ids):
         raise ValueError("Select at least one feature")
     selected = set(feature_ids)
-    if len(selected) != len(feature_ids) or not selected.issubset(FEATURE_IDS):
+    if len(selected) != len(feature_ids) or not selected.issubset(_SELECTION_ORDER):
         raise ValueError("Select each known feature at most once")
-    return tuple(feature_id for feature_id in FEATURE_IDS if feature_id in selected)
+    return tuple(feature_id for feature_id in _SELECTION_ORDER if feature_id in selected)
 
 
 def feature_columns(feature_ids: Sequence[str]) -> tuple[int, ...]:
+    """Map the ordered input choices onto the original or expanded feature table."""
     selected = ordered_features(feature_ids)
-    columns = []
+    columns = {}
     start = 0
-    for feature in feature_catalog():
+    for feature in _COMPARISON_CATALOG:
         stop = start + feature.width
-        if feature.id in selected:
-            columns.extend(range(start, stop))
+        columns[feature.id] = range(start, stop)
         start = stop
-    return tuple(columns)
+    return tuple(column for feature_id in selected for column in columns[feature_id])
+
+
+def study_scaling_blocks(feature_ids: Sequence[str]) -> tuple[tuple[int, int], ...]:
+    """Locate numeric blocks that need cutoff-specific scaling after projection."""
+    by_id = {feature.id: feature for feature in _COMPARISON_CATALOG}
+    offset = 0
+    blocks = []
+    for feature_id in ordered_features(feature_ids):
+        feature = by_id[feature_id]
+        if feature.encoding == "study_scaling":
+            blocks.append((offset, offset + NUMBERS))
+        offset += feature.width
+    return tuple(blocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +132,35 @@ class FeatureHistory:
     ewma: Tensor
     values: Tensor
     full_history_frequency: Tensor | None = None
+
+
+def encode_freshness_rows(features: FeatureHistory, encoding: InputEncoding) -> FeatureHistory:
+    """Apply the study's transformations to the causal rows before building windows."""
+    if encoding == "current":
+        return features
+    values = features.values.clone()
+    observed = torch.arange(1, len(values) + 1, device=values.device).unsqueeze(1)
+    age = torch.where(features.unseen, observed, features.ages)
+    age_start = feature_columns(("age",))[0]
+    values[:, age_start:age_start + NUMBERS] = age.to(values.dtype).log1p()
+    if encoding == "study_scaling":
+        for feature_id in ("long_frequency", "ewma"):
+            start = feature_columns((feature_id,))[0]
+            values[:, start:start + NUMBERS] -= FAIR_PROBABILITY
+    return replace(features, values=values)
+
+
+def extend_comparison_features(features: FeatureHistory) -> FeatureHistory:
+    """Append the study input choices while preserving the original row layout."""
+    if features.values.shape[1] != FEATURE_COUNT:
+        raise ValueError("Encoded comparisons require complete base feature rows")
+    encoded = {profile: encode_freshness_rows(features, profile) for profile in ("log_age", "study_scaling")}
+    blocks = [features.values]
+    for feature in _COMPARISON_CATALOG:
+        if feature.source_id is not None:
+            start = feature_columns((feature.source_id,))[0]
+            blocks.append(encoded[feature.encoding].values[:, start:start + feature.width])
+    return replace(features, values=torch.cat(blocks, dim=1))
 
 
 def hits_tensor(draws: tuple[Draw, ...]) -> Tensor:

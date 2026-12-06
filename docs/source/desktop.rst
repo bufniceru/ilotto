@@ -50,6 +50,10 @@ Run a comparison
    group. To move it, clear its checkbox in the group shown next to the input,
    then check it in the new group. Last-hit age includes the scaled age and unseen
    flag.
+   The **Study encodings** choices include log last-hit age, standardized log age,
+   standardized rolling frequency, and standardized EWMA. Use these as inputs
+   in custom groups. Each choice can belong to one group, and scaling uses
+   only the training windows before each date cutoff.
 3. Choose **Probability accuracy** to rank development results by lower mean
    Brier score or **Ticket hits** to rank by higher mean six-number matches.
 4. Run the comparison. All groups replay on the same development dates and
@@ -61,6 +65,20 @@ cutoff rules. All outcomes from the same date use one pre-date forecast per
 group. Earlier holdout outcomes become available to subsequent fits.
 Ties in development rank favor fewer inputs, then the feature ID tuple in
 catalog order. See :doc:`freshness` for the formulas.
+
+Run the freshness study
+-----------------------
+
+Choose a verified history and select **Run freshness study**. The app
+compares the current encoding, log age, and study scaling across the full
+model, the short-frequency and age model, and the study's three-input set.
+All nine variants use the same cutoff dates and uniform tickets. Results show
+the development ranking, diagnostic holdout scores, and paired gains over
+each variant's matching current encoding.
+
+**Saved comparisons** can reopen freshness studies created by the GUI or the
+batch runner when they share an output folder. **Use this history** loads the
+verified snapshot from an opened study.
 
 Read and reuse results
 ----------------------

@@ -18,7 +18,12 @@ from ilotto.backtest import BacktestConfig, run_backtest
 from ilotto.comparison import ALL_INPUTS, OCCURRENCE_ONLY, FeatureVariant, comparison_candidates, run_feature_comparison
 from ilotto.comparison_runs import load_comparison, save_comparison
 from ilotto.desktop import DesktopApi
-from ilotto.features import FEATURE_COUNT, build_features, feature_catalog, feature_columns
+from ilotto.features import FEATURE_COUNT, build_features, encode_freshness_rows, feature_catalog, feature_columns
+from ilotto.freshness_study import (
+    freshness_recipes,
+    prepare_freshness_variant,
+    run_freshness_study,
+)
 from ilotto.history import (
     DRAW_SIZE,
     FAIR_PROBABILITY,
@@ -213,6 +218,104 @@ def test_input_sweep_publishes_all_subsets_on_shared_dates(verified: VerifiedHis
     assert len([line for line in report.splitlines() if line.startswith("| ")]) == 65
 
 
+def test_study_inputs_transform_age_and_center_only_study_frequencies() -> None:
+    draws = (
+        Draw(date(2000, 1, 1), 1, (1, 2, 3, 4, 5, 6), "main"),
+        Draw(date(2000, 1, 2), 1, (7, 8, 9, 10, 11, 12), "main"),
+        Draw(date(2000, 1, 3), 1, (1, 2, 3, 4, 5, 12), "main"),
+    )
+    existing = build_features(draws, (1, 2))
+    log_age = encode_freshness_rows(existing, "log_age")
+    study = encode_freshness_rows(existing, "study_scaling")
+    age = feature_columns(("age",))
+    expected_ages = torch.tensor([[0, 1, 1], [1, 0, 2], [0, 1, 3]], dtype=torch.float32)
+    torch.testing.assert_close(log_age.values[:, [age[0], age[6], age[48]]], expected_ages.log1p())
+    torch.testing.assert_close(study.values[:, age], log_age.values[:, age])
+    torch.testing.assert_close(log_age.values[:, age[NUMBERS:]], existing.unseen.float())
+    for feature_id in ("long_frequency", "ewma"):
+        columns = feature_columns((feature_id,))
+        torch.testing.assert_close(study.values[:, columns], existing.values[:, columns] - FAIR_PROBABILITY)
+        torch.testing.assert_close(log_age.values[:, columns], existing.values[:, columns])
+    kept = feature_columns(("occurrence", "short_frequency", "full_history_frequency"))
+    torch.testing.assert_close(study.values[:, kept], existing.values[:, kept])
+
+
+def test_study_scaling_pools_training_values_and_zeroes_constant_columns() -> None:
+    training = torch.tensor([[[1., 3., 2., 1.], [5., 7., 2., 0.]],
+                             [[9., 11., 2., 0.], [13., 15., 2., 1.]]])
+    forecast = torch.tensor([[[17., 19., 8., 1.], [21., 23., 9., 0.]]])
+    scaled_training, scaled_forecast = backtest.standardize_training_prefix(training, forecast, ((0, 2), (2, 3)))
+    torch.testing.assert_close(scaled_training[..., :2], (training[..., :2] - 8) / 21 ** 0.5)
+    torch.testing.assert_close(scaled_forecast[..., :2], (forecast[..., :2] - 8) / 21 ** 0.5)
+    torch.testing.assert_close(scaled_training[..., 2], torch.zeros_like(training[..., 2]))
+    torch.testing.assert_close(scaled_forecast[..., 2], torch.zeros_like(forecast[..., 2]))
+    torch.testing.assert_close(scaled_training[..., 3], training[..., 3])
+    torch.testing.assert_close(scaled_forecast[..., 3], forecast[..., 3])
+    assert training[0, 0].tolist() == [1, 3, 2, 1]
+    assert forecast[0, 0].tolist() == [17, 19, 8, 1]
+
+
+def test_study_scaler_and_forecast_use_history_before_the_whole_target_date(
+    verified: VerifiedHistory, monkeypatch,
+) -> None:
+    original_scaler = backtest.standardize_training_prefix
+    scaled = []
+
+    def observe_scaler(training, forecast, blocks):
+        transformed = original_scaler(training, forecast, blocks)
+        scaled.append(transformed)
+        return transformed
+
+    monkeypatch.setattr(backtest, "standardize_training_prefix", observe_scaler)
+    recipe = next(recipe for recipe in freshness_recipes(CONFIG)
+                  if recipe.input_set == "Study inputs" and recipe.encoding == "study_scaling")
+
+    def forecast_on_double_draw(draws):
+        features = encode_freshness_rows(build_features(draws, CONFIG.windows), recipe.encoding)
+        prepared = prepare_freshness_variant(backtest.prepare_replay_from_features(draws, CONFIG, features), recipe)
+        assert prepared.standardize_blocks == ((0, 49), (49, 98), (147, 196))
+        target = next(item for item in prepared.dates if item.stop - item.start == 2)
+        return backtest.replay_date(draws, prepared, target, CONFIG, variant=recipe.variant.name, phase="Development")
+
+    original = forecast_on_double_draw(verified.history.draws)
+    altered = list(verified.history.draws)
+    for index in (original.date.start, original.date.start + 1, len(altered) - 1):
+        altered[index] = replace(altered[index], numbers=(1, 2, 3, 4, 5, 6))
+    changed = forecast_on_double_draw(tuple(altered))
+    assert len(original.scores) == len(changed.scores) == 2
+    assert original.probabilities == changed.probabilities
+    assert original.ticket == changed.ticket
+    for before, after in zip(*scaled, strict=True):
+        torch.testing.assert_close(before, after, rtol=0, atol=0)
+
+
+def test_freshness_study_publishes_nine_matched_replays(verified: VerifiedHistory, tmp_path: Path, monkeypatch) -> None:
+    def fixed_fit(inputs, target, config):
+        return (FAIR_PROBABILITY,) * NUMBERS, config.seed + target.day.toordinal(), 0.5
+
+    monkeypatch.setattr(backtest, "fit_on_date", fixed_fit)
+    run = run_freshness_study(verified, tmp_path / "study", CONFIG)
+    comparison, = run.glob("comparison-*")
+    _, manifest = load_comparison(comparison)
+    study = json.loads((run / "study.json").read_text(encoding="utf-8"))
+    assert manifest["metric"] == "ticket_hits" and manifest["synthetic"]
+    assert manifest["selected"] == "2-draw frequency + last-hit age (Current)"
+    assert len(manifest["ranked"]) == len(study["recipes"]) == 9
+    assert len(study["paired_holdout_against_current"]) == 6
+    for paired in study["paired_holdout_against_current"].values():
+        assert paired["control"].endswith("(Current)")
+        assert paired["gains"] == {"mean_hits": [0, 0, 0], "brier": [0, 0, 0]}
+    forecasts = json.loads((comparison / "forecasts.json").read_text(encoding="utf-8"))
+    for phase in ("Development", "Holdout"):
+        targets = [
+            [(row["date"]["day"], row["uniform_ticket"], [score["draw_key"] for score in row["scores"]])
+             for row in forecasts if row["phase"] == phase and row["variant"] == recipe["variant"]["name"]]
+            for recipe in study["recipes"]
+        ]
+        assert targets[0] and all(rows == targets[0] for rows in targets)
+    assert "Paired diagnostic holdout gains" in (run / "report.md").read_text(encoding="utf-8")
+
+
 def test_seeded_replay_snapshot_and_legacy_full_control(verified: VerifiedHistory, tmp_path: Path) -> None:
     result = run_feature_comparison(verified, (OCCURRENCE_ONLY,), "brier", CONFIG)
     legacy = run_backtest(verified, CONFIG)
@@ -381,4 +484,108 @@ def test_desktop_jobs_cancel_fail_retry_and_reopen(verified: VerifiedHistory, tm
         assert api.list_comparisons()["value"] == saved
     finally:
         release.set()
+        api._shutdown()
+
+
+def test_desktop_freshness_study_cancels_and_reopens(
+    verified: VerifiedHistory, tmp_path: Path, monkeypatch,
+) -> None:
+    output = tmp_path / "outputs"
+    api = DesktopApi(output, lambda: verified.history.path, CONFIG)
+    entered, release = Event(), Event()
+
+    def fixed_fit(inputs, target, config):
+        entered.set()
+        assert release.wait(5)
+        return (FAIR_PROBABILITY,) * NUMBERS, config.seed + target.day.toordinal(), 0.1
+
+    monkeypatch.setattr(backtest, "fit_on_date", fixed_fit)
+    try:
+        assert not api.start_freshness_study()["ok"]
+        assert api.choose_history()["ok"]
+        assert api.start_freshness_study()["ok"]
+        assert entered.wait(5)
+        assert api.get_status()["progress"]["variant_count"] == 9
+        concurrent = api.start_comparison([{"name": "Occurrence", "feature_ids": ["occurrence"]}], "brier")
+        assert not concurrent["ok"] and concurrent["error"] == "A comparison is already running"
+        assert api.cancel_comparison()["state"] == "cancelling"
+        release.set()
+        assert _wait_for_job(api)["state"] == "cancelled"
+        assert api.list_comparisons()["value"] == []
+
+        assert api.start_freshness_study()["ok"]
+        finished = _wait_for_job(api)
+        assert finished["state"] == "complete", finished
+        run_id = finished["run_id"]
+        assert run_id.startswith("freshness-input-study-")
+        study = api.open_comparison(run_id)["value"]
+        assert study["study"] and study["run_id"] == run_id
+        assert len(study["ranked"]) == 9 and all(row["holdout"] for row in study["ranked"])
+        matched = study["study_details"]["matched_gains"]
+        assert len(matched) == 6 and all(item["gains"]["mean_hits"] == [0, 0, 0] for item in matched.values())
+        assert api.list_comparisons()["value"][0]["study"]
+        assert api.use_comparison_history(run_id)["value"]["sha256"] == verified.history.sha256
+        assert not api.open_comparison(f"{run_id}/../{run_id}")["ok"]
+        assert (output / run_id / "report.md").is_file()
+    finally:
+        release.set()
+        api._shutdown()
+
+
+def test_desktop_custom_groups_train_and_save_selectable_study_inputs(
+    verified: VerifiedHistory, tmp_path: Path, monkeypatch,
+) -> None:
+    output = tmp_path / "outputs"
+    api = DesktopApi(output, lambda: verified.history.path, CONFIG)
+    draws = verified.history.draws
+    raw = build_features(draws, CONFIG.windows)
+    expected_cases = {
+        ("Full freshness", "log_age"),
+        ("Study inputs", "study_scaling"),
+    }
+    expected = {}
+    for recipe in freshness_recipes(CONFIG):
+        if (recipe.input_set, recipe.encoding) in expected_cases:
+            features = encode_freshness_rows(raw, recipe.encoding)
+            prepared = backtest.prepare_replay_from_features(draws, CONFIG, features)
+            expected[recipe.variant.input_size] = prepare_freshness_variant(prepared, recipe)
+    tested = set()
+
+    def inspect_fit(inputs, target, config):
+        width = inputs.training.shape[-1]
+        reference = expected[width]
+        torch.testing.assert_close(inputs.training[:target.train_count], reference.training[:target.train_count],
+                                   rtol=0, atol=0)
+        torch.testing.assert_close(inputs.windows[target.window_start], reference.windows[target.window_start],
+                                   rtol=0, atol=0)
+        assert inputs.standardize_blocks == reference.standardize_blocks
+        tested.add(width)
+        return (FAIR_PROBABILITY,) * NUMBERS, config.seed + target.day.toordinal(), 0.1
+
+    monkeypatch.setattr(backtest, "fit_on_date", inspect_fit)
+    new_ids = {"log_age", "study_age", "study_long_frequency", "study_ewma"}
+    full_log_age = tuple("log_age" if feature == "age" else feature for feature in ALL_INPUTS.feature_ids)
+    try:
+        catalog = api.get_setup()["features"]
+        assert {feature["id"] for feature in catalog if feature["source_id"]} == new_ids
+        assert api.choose_history()["ok"]
+        assert not api.start_comparison([
+            {"name": "First", "feature_ids": ["log_age"]},
+            {"name": "Second", "feature_ids": ["log_age"]},
+        ], "ticket_hits")["ok"]
+        assert api.start_comparison([
+            {"name": "Full with log age", "feature_ids": list(full_log_age)},
+            {"name": "Study scaled", "feature_ids": ["study_ewma", "study_age", "study_long_frequency"]},
+        ], "ticket_hits")["ok"]
+        finished = _wait_for_job(api)
+        assert finished["state"] == "complete", finished
+        manifest = api.open_comparison(finished["run_id"])["value"]
+        assert tested == {343, 196}
+        assert all(row["holdout"] for row in manifest["ranked"])
+        assert {feature["id"] for feature in manifest["encoded_inputs"]} == new_ids
+        assert {tuple(row["feature_ids"]) for row in manifest["ranked"]} == {
+            full_log_age, ("study_long_frequency", "study_age", "study_ewma"),
+        }
+        assert api.use_comparison_history(finished["run_id"])["ok"]
+    finally:
         api._shutdown()

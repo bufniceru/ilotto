@@ -33,6 +33,28 @@ on the later holdout. It logs progress by combination and saves a leaderboard,
 the verified snapshot, configuration, and forecasts in a new `outputs/input-sweep-…`
 directory. A full historical sweep takes roughly two hours on the current CPU.
 
+## Freshness input encoding study
+
+Compare current inputs, log-transformed age, and study scaling on three
+matched input sets.
+
+In the Windows GUI, choose verified history and select **Run freshness study**.
+The results and matched-control gains appear in the app.
+
+```powershell
+uv run --locked python scripts/study_freshness_inputs.py --history PATH
+```
+
+The study saves its recipes, forecasts, and paired diagnostic holdout gains
+under `outputs/freshness-input-study-…`. Use a later untouched block to assess
+whether a gain generalizes.
+
+On Windows, build the standalone study executable with
+`uv run --locked --group packaging pyinstaller --noconfirm ilotto_freshness_study.spec`.
+Double-click `dist/iLotto-freshness-study.exe` and choose a verified history
+to run all nine variants. The console shows progress and the completed report
+path. By default, the executable saves runs in `outputs` beside itself.
+
 ## Documentation
 
 - [Getting started](docs/source/getting-started.rst)

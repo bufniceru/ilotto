@@ -13,12 +13,23 @@ from ilotto.backtest import (
     DateForecast,
     ReplayDate,
     ReplayInputs,
+    ReplaySplit,
     prepare_replay,
+    prepare_replay_from_features,
     replay_date,
     split_replay,
 )
-from ilotto.features import FEATURE_IDS, feature_catalog, feature_columns, ordered_features
-from ilotto.history import VerifiedHistory
+from ilotto.features import (
+    FEATURE_COUNT,
+    FEATURE_IDS,
+    build_features,
+    comparison_feature_catalog,
+    extend_comparison_features,
+    feature_columns,
+    ordered_features,
+    study_scaling_blocks,
+)
+from ilotto.history import Draw, VerifiedHistory
 
 SelectionMetric = Literal["brier", "ticket_hits"]
 
@@ -102,7 +113,7 @@ def comparison_candidates(
         for variant in candidates:
             for feature_id in variant.feature_ids:
                 if feature_id in owners:
-                    feature_name = next(feature.name for feature in feature_catalog() if feature.id == feature_id)
+                    feature_name = next(feature.name for feature in comparison_feature_catalog() if feature.id == feature_id)
                     raise ValueError(
                         f"{feature_name} is assigned to both {owners[feature_id]!r} and {variant.name!r}. "
                         "Assign each input to one group."
@@ -140,8 +151,9 @@ def replay_metrics(forecasts: tuple[DateForecast, ...]) -> ReplayMetrics:
     )
 
 
-def _project_inputs(inputs: ReplayInputs, variant: FeatureVariant) -> ReplayInputs:
-    if variant.feature_ids == FEATURE_IDS:
+def project_replay_inputs(inputs: ReplayInputs, variant: FeatureVariant) -> ReplayInputs:
+    """Select columns in source input order and mark the blocks that require scaling."""
+    if variant.feature_ids == FEATURE_IDS and inputs.training.shape[-1] == FEATURE_COUNT:
         return inputs
     columns = torch.tensor(feature_columns(variant.feature_ids), dtype=torch.long)
     return replace(
@@ -149,6 +161,7 @@ def _project_inputs(inputs: ReplayInputs, variant: FeatureVariant) -> ReplayInpu
         features=replace(inputs.features, values=inputs.features.values.index_select(-1, columns)),
         windows=inputs.windows.index_select(-1, columns),
         training=inputs.training.index_select(-1, columns),
+        standardize_blocks=study_scaling_blocks(variant.feature_ids),
     )
 
 
@@ -175,15 +188,37 @@ def run_feature_comparison(
         variants, include_full_control=include_full_control, disjoint_groups=disjoint_groups,
     )
     metric = parse_selection_metric(metric)
+    if cancelled is not None and cancelled():
+        raise ComparisonCancelled()
+    draws = verified.history.draws
+    if any(not set(variant.feature_ids).issubset(FEATURE_IDS) for variant in candidates):
+        features = extend_comparison_features(build_features(draws, config.windows))
+        inputs = prepare_replay_from_features(draws, config, features)
+    else:
+        inputs = prepare_replay(draws, config)
+    return compare_prepared_variants(
+        draws, candidates, split_replay(inputs, config), metric, config,
+        lambda variant: project_replay_inputs(inputs, variant),
+        score_all_on_holdout=disjoint_groups or score_all_on_holdout, progress=progress, cancelled=cancelled,
+    )
 
+
+def compare_prepared_variants(
+    draws: tuple[Draw, ...],
+    candidates: tuple[FeatureVariant, ...],
+    split: ReplaySplit,
+    metric: SelectionMetric,
+    config: BacktestConfig,
+    prepare_variant: Callable[[FeatureVariant], ReplayInputs],
+    *,
+    score_all_on_holdout: bool,
+    progress: Callable[[ComparisonProgress], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> FeatureComparison:
+    """Rank resolved variants with inputs prepared for the same draw history and split."""
     def check_cancelled() -> None:
         if cancelled is not None and cancelled():
             raise ComparisonCancelled()
-
-    check_cancelled()
-    draws = verified.history.draws
-    inputs = prepare_replay(draws, config)
-    split = split_replay(inputs, config)
 
     def replay_phase(
         phase: str, phase_variants: tuple[FeatureVariant, ...], targets: tuple[ReplayDate, ...],
@@ -193,7 +228,7 @@ def run_feature_comparison(
             check_cancelled()
             if progress is not None:
                 progress(ComparisonProgress(phase, variant.name, variant_index, len(phase_variants), 0, len(targets)))
-            selected_inputs = _project_inputs(inputs, variant)
+            selected_inputs = prepare_variant(variant)
             forecasts = []
             for index, target in enumerate(targets, 1):
                 check_cancelled()
@@ -214,7 +249,7 @@ def run_feature_comparison(
 
     ranked = tuple(sorted(candidates, key=rank))
     holdout_variants = ranked
-    if not (disjoint_groups or score_all_on_holdout):
+    if not score_all_on_holdout:
         winner = ranked[0]
         full_inputs = next((variant for variant in candidates if variant.feature_ids == FEATURE_IDS), None)
         holdout_variants = (winner, full_inputs) if full_inputs is not None and full_inputs != winner else (winner,)

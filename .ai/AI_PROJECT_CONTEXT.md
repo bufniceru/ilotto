@@ -10,7 +10,9 @@ The CLI reconciles local history with the official monthly archive, refits a sin
 
 The exhaustive input sweep replays all 63 nonempty subsets of the six-input catalog with shared cutoffs and baselines. It saves the development ranking and all holdout results in one experiment directory.
 
-The [desktop GUI](../docs/source/desktop.rst) uses the Notes stack with pywebview and WebView2. It scores named, non-overlapping groups of inputs on the same development and holdout dates and reopens versioned comparison runs. The optional PyInstaller build produces a portable Windows x64 executable.
+The batch freshness study compares three input sets under the current, log-age, and study-scaled encodings. It saves paired diagnostic gains against the matching current encoding. Its standalone Windows executable includes a verified-history picker and shows replay progress in the console.
+
+The [desktop GUI](../docs/source/desktop.rst) uses the Notes stack with pywebview and WebView2. It scores named, non-overlapping groups of inputs and runs the nine-variant freshness study. It reopens both saved comparison runs and freshness studies from its output folder. The optional PyInstaller build produces a portable Windows x64 executable.
 
 Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 

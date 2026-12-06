@@ -1,6 +1,8 @@
 """Local Windows host and bridge for the feature comparison GUI."""
 
+import json
 import logging
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -24,10 +26,12 @@ from ilotto.comparison import (
     run_feature_comparison,
 )
 from ilotto.comparison_runs import COMPARISON_PREFIX, load_comparison, read_comparison_manifest, save_comparison
-from ilotto.features import feature_catalog
+from ilotto.features import comparison_feature_catalog
+from ilotto.freshness_study import FRESHNESS_STUDY_PREFIX, run_freshness_study
 from ilotto.history import RECONCILIATION_JSON, VERIFIED_JSON, VERIFIED_YAML, VerifiedHistory, load_verified_history
 
 _ACTIVE_STATES = {"running", "cancelling", "saving"}
+_RUN_PREFIXES = (f"{COMPARISON_PREFIX}-", f"{FRESHNESS_STUDY_PREFIX}-")
 
 
 @dataclass(slots=True)
@@ -58,6 +62,32 @@ def _history_info(verified: VerifiedHistory) -> dict[str, object]:
     }
 
 
+def _study_results(directory: Path, manifest: dict[str, Any]) -> dict[str, object]:
+    path = directory / "study.json"
+    if path.resolve().parent != directory:
+        raise ValueError("A saved freshness study file points outside its folder")
+    study = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(study, dict) or study.get("schema_version") != 1:
+        raise ValueError("Unsupported freshness study summary")
+    blocks, pairs = study.get("holdout_block_dates"), study.get("paired_holdout_against_current")
+    if type(blocks) is not int or blocks < 1 or not isinstance(pairs, dict):
+        raise ValueError("The saved freshness study is incomplete")
+
+    variants = {row["name"] for row in manifest["ranked"]}
+    for candidate, pair in pairs.items():
+        if candidate not in variants or not isinstance(pair, dict) or pair.get("control") not in variants:
+            raise ValueError("The saved freshness study has an unknown comparison")
+        for metric in ("mean_hits", "brier"):
+            interval = pair["gains"][metric]
+            if (
+                not isinstance(interval, list) or len(interval) != 3 or interval[0] is None
+                or any(value is not None and (type(value) not in (int, float) or not math.isfinite(value))
+                       for value in interval)
+            ):
+                raise ValueError("The saved freshness study has an invalid interval")
+    return {"block_dates": blocks, "matched_gains": pairs}
+
+
 class DesktopApi:
     """Expose only typed setup, replay, and saved comparison operations."""
 
@@ -76,7 +106,7 @@ class DesktopApi:
 
     def get_setup(self) -> dict[str, object]:
         return {
-            "features": [asdict(feature) for feature in feature_catalog(self._config.windows)],
+            "features": [asdict(feature) for feature in comparison_feature_catalog(self._config.windows)],
             "initial_variant": asdict(OCCURRENCE_ONLY),
             "full_variant": asdict(ALL_INPUTS),
         }
@@ -110,7 +140,17 @@ class DesktopApi:
             selection_metric = parse_selection_metric(metric)
         except ValueError as error:
             return _failure(str(error))
+        return self._start_replay(lambda verified: self._compare(verified, variants, selection_metric))
 
+    def start_freshness_study(self) -> dict[str, object]:
+        return self._start_replay(
+            lambda verified: run_freshness_study(
+                verified, self._output_dir, self._config, progress=self._update_progress,
+                cancelled=self._cancel.is_set, before_publish=self._begin_saving,
+            ),
+        )
+
+    def _start_replay(self, replay: Callable[[VerifiedHistory], Path]) -> dict[str, object]:
         with self._lock:
             if self._closing or self._job.state in _ACTIVE_STATES:
                 return _failure("A comparison is already running")
@@ -119,7 +159,7 @@ class DesktopApi:
             self._cancel.clear()
             self._job = _Job("running")
             worker = Thread(
-                target=self._compare, args=(self._history, variants, selection_metric), name="ilotto-comparison",
+                target=self._replay, args=(self._history, replay), name="ilotto-comparison",
             )
             try:
                 worker.start()
@@ -144,23 +184,29 @@ class DesktopApi:
         with self._lock:
             self._job.progress = progress
 
+    def _begin_saving(self) -> None:
+        with self._lock:
+            if self._cancel.is_set():
+                raise ComparisonCancelled()
+            self._job.state = "saving"
+
     def _compare(
-        self, selected_history: VerifiedHistory, variants: tuple[FeatureVariant, ...], metric: SelectionMetric,
-    ) -> None:
+        self, verified: VerifiedHistory, variants: tuple[FeatureVariant, ...], metric: SelectionMetric,
+    ) -> Path:
+        started = perf_counter()
+        result = run_feature_comparison(
+            verified, variants, metric, self._config, disjoint_groups=True, progress=self._update_progress,
+            cancelled=self._cancel.is_set,
+        )
+        self._begin_saving()
+        return save_comparison(self._output_dir, verified, result, perf_counter() - started)
+
+    def _replay(self, selected_history: VerifiedHistory, replay: Callable[[VerifiedHistory], Path]) -> None:
         try:
-            started = perf_counter()
             verified = load_verified_history(selected_history.history.path)
             if verified.history.sha256 != selected_history.history.sha256:
                 raise ValueError("Verified history changed. Select the snapshot again")
-            result = run_feature_comparison(
-                verified, variants, metric, self._config, disjoint_groups=True, progress=self._update_progress,
-                cancelled=self._cancel.is_set,
-            )
-            with self._lock:
-                if self._cancel.is_set():
-                    raise ComparisonCancelled()
-                self._job.state = "saving"
-            run = save_comparison(self._output_dir, verified, result, perf_counter() - started)
+            run = replay(verified)
         except ComparisonCancelled:
             with self._lock:
                 self._job.state = "cancelled"
@@ -178,27 +224,38 @@ class DesktopApi:
             with self._lock:
                 self._job = _Job("complete", run_id=run.name)
 
-    def _run_directory(self, run_id: str) -> Path:
-        if not isinstance(run_id, str) or not run_id.startswith(f"{COMPARISON_PREFIX}-"):
+    def _run_directories(self, run_id: str) -> tuple[Path, Path]:
+        if not isinstance(run_id, str) or not run_id.startswith(_RUN_PREFIXES):
             raise ValueError("Select a saved comparison")
-        directory = self._output_dir / run_id
-        if directory.name != run_id or directory.resolve().parent != self._output_dir or directory.is_symlink():
+        run = self._output_dir / run_id
+        if run.name != run_id or run.resolve().parent != self._output_dir or run.is_symlink():
             raise ValueError("Select a saved comparison from the configured output folder")
+        directory = run
+        if run_id.startswith(f"{FRESHNESS_STUDY_PREFIX}-"):
+            comparisons = tuple(run.glob(f"{COMPARISON_PREFIX}-*"))
+            if len(comparisons) != 1:
+                raise ValueError("The saved freshness study is incomplete")
+            directory = comparisons[0]
+            if directory.resolve().parent != run or directory.is_symlink():
+                raise ValueError("A saved freshness comparison points outside its folder")
         for filename in ("manifest.json", VERIFIED_YAML, VERIFIED_JSON, RECONCILIATION_JSON, "forecasts.json"):
             if (directory / filename).resolve().parent != directory:
                 raise ValueError("A saved comparison file points outside its folder")
-        return directory
+        return run, directory
 
     def list_comparisons(self) -> dict[str, object]:
         runs = []
         try:
-            directories = sorted(self._output_dir.glob(f"{COMPARISON_PREFIX}-*"), reverse=True)
+            directories = sorted(
+                (directory for prefix in _RUN_PREFIXES for directory in self._output_dir.glob(f"{prefix}*")),
+                key=lambda directory: directory.name.rsplit("-", 2)[-2], reverse=True,
+            )
             for directory in directories:
                 try:
-                    run = read_comparison_manifest(self._run_directory(directory.name))
-                    runs.append({key: run[key] for key in (
-                        "run_id", "selected", "metric", "first_draw", "last_draw", "synthetic",
-                    )})
+                    run, comparison = self._run_directories(directory.name)
+                    manifest = read_comparison_manifest(comparison)
+                    summary = {key: manifest[key] for key in ("selected", "metric", "first_draw", "last_draw", "synthetic")}
+                    runs.append({**summary, "run_id": run.name, "study": run != comparison})
                 except (OSError, ValueError, KeyError):
                     continue
         except OSError as error:
@@ -207,16 +264,20 @@ class DesktopApi:
 
     def open_comparison(self, run_id: str) -> dict[str, object]:
         try:
-            _, manifest = load_comparison(self._run_directory(run_id))
+            run, comparison = self._run_directories(run_id)
+            _, manifest = load_comparison(comparison)
+            if run != comparison:
+                manifest.update(run_id=run.name, study=True, study_details=_study_results(run, manifest))
             return _success(manifest)
         except (OSError, ValueError) as error:
             return _failure(str(error))
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, OverflowError):
             return _failure("The saved comparison is incomplete")
 
     def use_comparison_history(self, run_id: str) -> dict[str, object]:
         try:
-            verified, _ = load_comparison(self._run_directory(run_id))
+            _, comparison = self._run_directories(run_id)
+            verified, _ = load_comparison(comparison)
             return self._use_history(verified)
         except (OSError, ValueError) as error:
             return _failure(str(error))

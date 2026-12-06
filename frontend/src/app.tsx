@@ -15,14 +15,14 @@ function isActive(job: Job) {
 }
 
 function JobStatus({ job, onCancel }: { job: Job; onCancel(): void }) {
-  if (job.state === "cancelled") return <p className="status notice" role="status">Comparison cancelled. Your groups are ready to run again.</p>
+  if (job.state === "cancelled") return <p className="status notice" role="status">Replay cancelled.</p>
   if (!isActive(job)) return null
   const progress = job.progress
   return (
     <section className="status running-status" aria-label="Comparison progress">
       <div role="status">
         <strong>{job.state === "saving" ? "Saving comparison…" : job.state === "cancelling" ? "Cancelling after the current fit…" : progress?.phase ?? "Preparing replay…"}</strong>
-        {progress && <span>{progress.variant} · Group {progress.variant_index} of {progress.variant_count} · {progress.completed_dates} of {progress.total_dates} dates</span>}
+        {progress && <span>{progress.variant} · Variant {progress.variant_index} of {progress.variant_count} · {progress.completed_dates} of {progress.total_dates} dates</span>}
       </div>
       <progress aria-label="Dates completed for current variant" max={progress?.total_dates ?? 1} value={progress?.completed_dates} />
       <Button variant="outline" disabled={job.state !== "running"} onClick={onCancel}><Square /> Cancel</Button>
@@ -149,15 +149,21 @@ function App() {
     ))))
   }
 
+  function startStudy() {
+    void act(async (api) => setJob(unwrap(await api.start_freshness_study())))
+  }
+
   function reuse() {
     if (!result) return
     void act(async (api) => {
       const dataset = unwrap(await api.use_comparison_history(result.run_id))
-      const restored = result.ranked.map(({ name, feature_ids }) => ({ name, feature_ids, key: nextId.current++ }))
       setHistory(dataset)
-      setMetric(result.metric)
-      setVariants(restored)
-      setActive(restored[0]?.key ?? null)
+      if (!result.study) {
+        const restored = result.ranked.map(({ name, feature_ids }) => ({ name, feature_ids, key: nextId.current++ }))
+        setMetric(result.metric)
+        setVariants(restored)
+        setActive(restored[0]?.key ?? null)
+      }
       setJob(initialJob)
       navigate("setup")
     })
@@ -189,6 +195,7 @@ function App() {
         {setup && screen === "setup" && (
           <SetupView setup={setup} history={history} variants={variants} active={active} metric={metric}
             busy={running} pending={pending} onSelect={setActive} onMetric={setMetric} onStart={start}
+            onStartStudy={startStudy}
             onChooseHistory={() => void act(async (api) => {
               const selected = unwrap(await api.choose_history())
               if (selected) {

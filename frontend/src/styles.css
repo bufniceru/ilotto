@@ -105,10 +105,11 @@ code { font-family: var(--mono); }
 .catalog-heading p { color: var(--muted); font-size: 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
 .catalog-width { flex-shrink: 0; font-size: 12px; color: var(--muted); background: var(--tint); padding: 5px 10px; border-radius: 6px; }
 .catalog-width strong { color: var(--green); margin-right: 2px; font-variant-numeric: tabular-nums; }
+.feature-list-heading { margin: 0; padding: 8px 19px; font-size: 12px; color: var(--muted); background: #f6f8f6; border-bottom: 1px solid var(--rule); }
 .feature-list { padding: 0; margin: 0; }
 .feature-row { display: grid; grid-template-columns: 19px minmax(0, 1fr) 32px; align-items: start; gap: 12px; padding: 11px 18px; border-left: 3px solid transparent; }
 .feature-row + .feature-row { border-top: 1px solid var(--rule); }
-.feature-row:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+.feature-list:last-child > .feature-row:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
 .feature-row[data-checked="true"] { background: var(--tint); border-left-color: #417b53; }
 .feature-row [role="checkbox"] { margin-top: 2px; }
 .feature-text { display: grid; gap: 3px; min-width: 0; }
