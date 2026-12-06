@@ -13,4 +13,6 @@ Python 3.12 and CPU-first PyTorch are the starting defaults for the LSTM CLI. Re
 - Use focused dependency updates. Review the lockfile diff, run applicable checks, and document changes that affect input handling, model results, or artifact compatibility.
 - If standalone packaging is introduced, keep packaging tooling in the build environment and test the result on each supported target. Document the source and license of bundled models or datasets.
 
+The Windows packaging group locks PyInstaller and its hooks for Python 3.12. The one-file build includes the CPU PyTorch runtime, locally built frontend, and dependency notices. The machine supplies WebView2, and the user supplies verified history. The [desktop guide](../docs/source/desktop.rst) contains the build command.
+
 See [coding standards](AI_CODING_STANDARDS.md) for initial development tooling and [security](AI_SECURITY.md) for artifact and data handling.

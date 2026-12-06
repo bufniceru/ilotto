@@ -2,7 +2,7 @@
 
 ## First-version design
 
-Start with one importable Python application and a thin local CLI. Keep the research workflow usable from Python so a future reporting or UI adapter can call the same logic. Use the boundaries below when introducing the initial package under `src/ilotto/`.
+Keep the research workflow in one importable Python application. The local CLI and desktop bridge invoke the same feature, model, and scoring logic.
 
 | Boundary | Responsibility |
 | --- | --- |
@@ -12,6 +12,7 @@ Start with one importable Python application and a thin local CLI. Keep the rese
 | Evaluation | Own time-based splits, walk-forward scoring, baseline generation, and comparison metrics |
 | Run artifacts and reporting | Persist effective settings, model or evaluation outputs, and summaries with a run identity |
 | CLI | Parse parameters, invoke application functions, format output, and map expected failures to exit behavior |
+| Desktop | Choose verified history and feature variants, run a comparison in one worker, and display saved results |
 
 Keep filesystem, serialization, and CLI concerns at their respective boundaries. Pass validated data and typed configuration to the underlying functions, including random seeds and time boundaries where needed.
 

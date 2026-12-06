@@ -48,12 +48,24 @@ and corrected dates or draw IDs.
    * - ``--output-dir``
      - Parent directory for the new snapshot. Defaults to ``outputs``.
 
+Bundle verified history as JSON
+-------------------------------
+
+Put the verified draws and the reconciliation record into one file for use
+in the GUI or CLI. The command prints the path to the standalone JSON bundle.
+
+.. code-block:: powershell
+
+   $ilottoSnapshot = uv run --locked ilotto history bundle --history $ilottoSnapshot
+   if ($LASTEXITCODE -ne 0) { throw "History bundling failed." }
+   $ilottoSnapshot
+
 Run the walk-forward backtest
 -----------------------------
 
-Use the verified snapshot from reconciliation. The replay compares four input
-sets and refits the LSTM on each eligible draw date using earlier dates. The
-final stdout line is the saved run directory.
+Use the verified snapshot from reconciliation. The replay refits one LSTM
+with all freshness inputs on each eligible draw date using earlier dates.
+The final stdout line is the saved run directory.
 
 .. code-block:: powershell
 
@@ -67,7 +79,7 @@ Use ``--seed`` to change the random seed from its default of 42 and
 ``--output-dir`` selects the parent of the new ``freshness-...`` directory.
 The run directory holds ``manifest.json``, ``forecasts.json``, and a copy of the
 verified history and its reconciliation evidence. See :doc:`freshness` for the
-input sets and :doc:`implementation-design` for the evaluation rules.
+input blocks and :doc:`implementation-design` for the evaluation rules.
 
 .. _export-excel:
 
@@ -117,7 +129,7 @@ Regenerate a report from a saved run
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 To keep an existing workbook while generating another copy, use a fresh
-directory for the report. Copy the four saved inputs and reuse
+directory for the report. Copy the saved inputs and reuse
 :ref:`export-excel` with that directory. The copied manifest identifies the
 original replay.
 
@@ -126,7 +138,12 @@ original replay.
    $ilottoReportName = "report-copy-" + [guid]::NewGuid().ToString("N")
    $ilottoReportCopy = Join-Path (Split-Path -Parent $ilottoRun) $ilottoReportName
    New-Item -ItemType Directory -Path $ilottoReportCopy | Out-Null
-   $ilottoFiles = "manifest.json", "forecasts.json", "verified_history.yaml", "reconciliation.json"
+   $ilottoFiles = @("manifest.json", "forecasts.json")
+   if (Test-Path -LiteralPath (Join-Path $ilottoRun "verified_history.json")) {
+       $ilottoFiles += "verified_history.json"
+   } else {
+       $ilottoFiles += "verified_history.yaml", "reconciliation.json"
+   }
    foreach ($ilottoFile in $ilottoFiles) {
        Copy-Item -LiteralPath (Join-Path $ilottoRun $ilottoFile) -Destination $ilottoReportCopy
    }
@@ -135,19 +152,21 @@ original replay.
 Read the workbook
 -----------------
 
-Start with **Summary** for the selected feature set, development and holdout
-scores, and fair-draw comparisons. To inspect one draw, filter **Draw History**
-by **Draw key**, which joins the date and draw ID as ``YYYY-MM-DD:id``.
+Start with **Summary** for the development and holdout scores and fair-draw
+comparisons. To inspect one draw, filter **Draw History** by **Draw key**,
+which joins the date and draw ID as ``YYYY-MM-DD:id``.
 
 - **Prediction status** identifies draws used for feature warm-up or training
   warm-up and draws that were scored. A scored row shows the ticket, matches,
   and hit count.
-- Find the same key in **Forecasts** to see each evaluated model, its cutoff,
-  and the 49 estimates in **P01** through **P49**. Development includes all four
-  feature sets. Holdout includes the feature set selected during development.
+- Find the same key in **Forecasts** to see the ticket, its cutoff, and the 49
+  estimates in **P01** through **P49**. Current replays have one forecast row
+  per scored draw. The original feature-set comparison has a row for each
+  model evaluated on a development draw.
 - Find **Last input draw** from **Draw History** in the **After draw** column
   of **Feature History**. This gives the model's most recent feature row before
-  the target date.
+  the target date. **Full-history frequency** gives each number's hit rate
+  across all completed draws through that row in current runs.
 - Use **Reconciliation** and **Archive Months** to trace the original and
   official draw keys, source links, and documented months without draws.
 
@@ -161,8 +180,8 @@ Common recovery steps
    * - If you see
      - What to check
    * - A missing reconciliation file or snapshot fingerprint error
-     - Pass the reconciled YAML with its matching ``reconciliation.json`` in the
-       same folder. Run reconciliation again to verify updated history.
+     - Use a verified JSON bundle or the reconciled YAML with its matching
+       ``reconciliation.json``. Run reconciliation again to verify updated history.
    * - An unmatched local row or ambiguous official draw order
      - Check the draw against the monthly result and the Lottery bulletin for
        that date. Resolve the discrepancy with official evidence before replay.

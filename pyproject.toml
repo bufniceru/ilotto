@@ -9,12 +9,16 @@ description = "PyTorch LSTM experiments and walk-forward backtests for Romanian 
 requires-python = ">=3.12"
 dependencies = ["PyYAML>=6,<7", "torch>=2.7,<3"]
 
+[project.optional-dependencies]
+gui = ["pywebview>=6,<7; sys_platform == 'win32'"]
+
 [project.scripts]
 ilotto = "ilotto.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.3"]
 docs = ["sphinx>=9.1.1,<10", "sphinx-rtd-theme>=3.1,<4"]
+packaging = ["pyinstaller>=6.20,<7; sys_platform == 'win32' and python_version == '3.12'"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ilotto"]

@@ -1,8 +1,10 @@
 # iLotto
 
-iLotto is a Python research project for Romanian Lotto 6/49. It compares causal
-occurrence and freshness inputs for the PyTorch `LottoLSTM` against fair-draw
-probability and ticket baselines.
+iLotto is a Python research project for Romanian Lotto 6/49. One PyTorch
+`LottoLSTM` learns jointly from occurrence, rolling and full-history frequencies,
+age, and EWMA inputs.
+The walk-forward replay scores its tickets and per-number estimates against
+fair-draw baselines.
 
 ## Research workflow
 
@@ -13,6 +15,23 @@ shows how to pass each command's output to the next.
 2. Run `ilotto backtest` on that snapshot to save a walk-forward replay.
 3. Run `ilotto report-data` on the saved replay and export the Excel workbook
    with the bundled spreadsheet runtime.
+
+On Windows, use the [feature comparison GUI](docs/source/desktop.rst) to
+choose which inputs reach the LSTM and compare named variants on verified history.
+The same guide covers building a portable `iLotto.exe`.
+
+## Exhaustive input comparison
+
+Run all 63 input combinations on the same verified history.
+
+```powershell
+uv run --locked python scripts/sweep_inputs.py --history PATH
+```
+
+The sweep ranks by mean ticket hits on development and scores every input combination
+on the later holdout. It logs progress by combination and saves a leaderboard,
+the verified snapshot, configuration, and forecasts in a new `outputs/input-sweep-…`
+directory. A full historical sweep takes roughly two hours on the current CPU.
 
 ## Documentation
 

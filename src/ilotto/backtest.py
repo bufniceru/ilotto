@@ -13,10 +13,12 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from ilotto.features import FEATURE_SETS, WINDOWS, FeatureHistory, build_features
+from ilotto.features import WINDOWS, FeatureHistory, build_features
 from ilotto.history import DRAW_SIZE, FAIR_PROBABILITY, NUMBERS, Draw, VerifiedHistory
 from ilotto.models import LottoLSTM
 
+MODEL_NAME = "Freshness LSTM"
+TICKET_RANK_WEIGHT = 0.25
 FAIR_BRIER = FAIR_PROBABILITY * (1 - FAIR_PROBABILITY)
 FAIR_LOG_LOSS = -FAIR_PROBABILITY * math.log(FAIR_PROBABILITY) - (
     (1 - FAIR_PROBABILITY) * math.log1p(-FAIR_PROBABILITY)
@@ -74,7 +76,7 @@ class ReplayInputs:
     features: FeatureHistory
     dates: tuple[ReplayDate, ...]
     windows: Tensor
-    training: dict[str, Tensor]
+    training: Tensor
     labels: Tensor
 
 
@@ -112,8 +114,19 @@ class BacktestResult:
     forecasts: tuple[DateForecast, ...]
 
 
-def prepare_replay(draws: tuple[Draw, ...], config: BacktestConfig) -> ReplayInputs:
-    features = build_features(draws, config.windows)
+@dataclass(frozen=True, slots=True)
+class ReplaySplit:
+    holdout_start: date
+    development: tuple[ReplayDate, ...]
+    holdout: tuple[ReplayDate, ...]
+
+
+def prepare_replay(
+    draws: tuple[Draw, ...], config: BacktestConfig, *, include_full_history_frequency: bool = True,
+) -> ReplayInputs:
+    features = build_features(
+        draws, config.windows, include_full_history_frequency=include_full_history_frequency,
+    )
     length = config.sequence_length
     if len(draws) < config.windows[1] + length:
         raise ValueError("History is too short for a complete feature sequence and target")
@@ -129,8 +142,7 @@ def prepare_replay(draws: tuple[Draw, ...], config: BacktestConfig) -> ReplayInp
         if window_start is not None:
             target_indices.extend(indices)
             window_indices.extend([window_start] * len(indices))
-    inputs = windows[window_indices]
-    training = {name: inputs[:, :, :width].contiguous() for name, width in FEATURE_SETS.items()}
+    training = windows[window_indices].contiguous()
     return ReplayInputs(features, tuple(dates), windows, training, features.hits[target_indices])
 
 
@@ -151,21 +163,30 @@ def fixed_sum_marginals(logits: Tensor) -> tuple[float, ...]:
     return tuple(torch.sigmoid(logits + (low + high) / 2).tolist())
 
 
+def _training_loss(logits: Tensor, labels: Tensor) -> Tensor:
+    """Score marginals and penalize winners ranked below the strongest wrong picks."""
+    marginal_loss = F.binary_cross_entropy_with_logits(logits, labels)
+    winning = labels.bool()
+    winner_scores = logits[winning].reshape(-1, DRAW_SIZE)
+    competing_scores = logits.masked_fill(winning, -torch.inf).topk(DRAW_SIZE, dim=1).values
+    gaps = competing_scores.unsqueeze(1) - winner_scores.unsqueeze(2)
+    return marginal_loss + TICKET_RANK_WEIGHT * F.softplus(gaps).mean()
+
+
 def fit_on_date(
-    inputs: ReplayInputs, target: ReplayDate, variant: str, config: BacktestConfig
+    inputs: ReplayInputs, target: ReplayDate, config: BacktestConfig
 ) -> tuple[tuple[float, ...], int, float]:
     """Fit fresh weights against the training prefix and score the pre-date sequence."""
     if target.window_start is None or target.train_count < config.min_train_targets:
         raise ValueError(f"{target.day}: insufficient eligible history")
     started = perf_counter()
     seed = config.seed + target.day.toordinal()
-    width = FEATURE_SETS[variant]
-    train_x = inputs.training[variant][:target.train_count]
+    train_x = inputs.training[:target.train_count]
     train_y = inputs.labels[:target.train_count]
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         shuffle = torch.Generator().manual_seed(seed)
-        model = LottoLSTM(width, config.hidden_size, config.num_layers, config.dropout)
+        model = LottoLSTM(train_x.shape[-1], config.hidden_size, config.num_layers, config.dropout)
         torch.nn.init.constant_(model.output.bias, math.log(DRAW_SIZE / (NUMBERS - DRAW_SIZE)))
         optimizer = torch.optim.AdamW(
             model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
@@ -174,12 +195,12 @@ def fit_on_date(
             indices = torch.randperm(target.train_count, generator=shuffle)
             for batch in indices.split(config.batch_size):
                 optimizer.zero_grad(set_to_none=True)
-                loss = F.binary_cross_entropy_with_logits(model(train_x[batch]), train_y[batch])
+                loss = _training_loss(model(train_x[batch]), train_y[batch])
                 loss.backward()
                 optimizer.step()
         model.eval()
         with torch.inference_mode():
-            window = inputs.windows[target.window_start, :, :width].unsqueeze(0)
+            window = inputs.windows[target.window_start].unsqueeze(0)
             probabilities = fixed_sum_marginals(model(window)[0])
     return probabilities, seed, perf_counter() - started
 
@@ -208,55 +229,59 @@ def _score(
     return tuple(scores)
 
 
+def split_replay(inputs: ReplayInputs, config: BacktestConfig) -> ReplaySplit:
+    """Use common target dates and warm-up for every feature set."""
+    boundary = len(inputs.dates) - math.ceil(len(inputs.dates) * config.holdout_fraction)
+    holdout_start = inputs.dates[boundary].day
+    eligible = tuple(
+        target for target in inputs.dates
+        if target.window_start is not None and target.train_count >= config.min_train_targets
+    )
+    development = tuple(target for target in eligible if target.day < holdout_start)
+    holdout = tuple(target for target in eligible if target.day >= holdout_start)
+    if not development or not holdout:
+        raise ValueError("History must contain eligible development and holdout dates")
+    return ReplaySplit(holdout_start, development, holdout)
+
+
+def replay_date(
+    draws: tuple[Draw, ...], inputs: ReplayInputs, target: ReplayDate, config: BacktestConfig,
+    *, variant: str, phase: str,
+) -> DateForecast:
+    """Issue one pre-date forecast and score each draw on that date."""
+    uniform_rng = random.Random(config.seed * 1_000_003 + target.day.toordinal())
+    uniform = tuple(sorted(uniform_rng.sample(range(1, NUMBERS + 1), DRAW_SIZE)))
+    probabilities, seed, seconds = fit_on_date(inputs, target, config)
+    ticket = tuple(sorted(
+        range(1, NUMBERS + 1), key=lambda number: (-probabilities[number - 1], number),
+    )[:DRAW_SIZE])
+    return DateForecast(
+        target, variant, phase, probabilities, ticket, uniform, seed, seconds,
+        _score(draws, target, probabilities, ticket, uniform),
+    )
+
+
 def run_backtest(
     verified: VerifiedHistory,
     config: BacktestConfig = BacktestConfig(),
     *,
     progress: Callable[[str], None] | None = None,
 ) -> BacktestResult:
-    """Fit four feature sets on development dates and replay the selected set on holdout."""
+    """Refit the full-input model and score a single ticket per eligible date."""
     if not isinstance(verified, VerifiedHistory):
         raise ValueError("Backtesting requires a verified history snapshot")
     draws = verified.history.draws
     inputs = prepare_replay(draws, config)
-    split = len(inputs.dates) - math.ceil(len(inputs.dates) * config.holdout_fraction)
-    holdout_start = inputs.dates[split].day
-    eligible = [
-        target for target in inputs.dates
-        if target.window_start is not None and target.train_count >= config.min_train_targets
-    ]
-    if not eligible or not eligible[0].day < holdout_start <= eligible[-1].day:
-        raise ValueError("History must contain eligible development and holdout dates")
+    split = split_replay(inputs, config)
+    eligible = split.development + split.holdout
 
     forecasts = []
-    development_brier: dict[str, list[float]] = {variant: [] for variant in FEATURE_SETS}
-    selected = None
     for index, target in enumerate(eligible, 1):
-        phase = "Development" if target.day < holdout_start else "Holdout"
-        if phase == "Holdout" and selected is None:
-            selected = min(FEATURE_SETS, key=lambda variant: (
-                fmean(development_brier[variant]), FEATURE_SETS[variant],
-            ))
-            if progress:
-                progress(f"Selected {selected} for holdout starting {holdout_start}")
-        variants = (selected,) if selected is not None else tuple(FEATURE_SETS)
-        uniform_rng = random.Random(config.seed * 1_000_003 + target.day.toordinal())
-        uniform = tuple(sorted(uniform_rng.sample(range(1, NUMBERS + 1), DRAW_SIZE)))
-        for variant in variants:
-            probabilities, seed, seconds = fit_on_date(inputs, target, variant, config)
-            ticket = tuple(sorted(
-                range(1, NUMBERS + 1), key=lambda number: (-probabilities[number - 1], number),
-            )[:DRAW_SIZE])
-            scores = _score(draws, target, probabilities, ticket, uniform)
-            forecasts.append(DateForecast(
-                target, variant, phase, probabilities, ticket, uniform, seed, seconds, scores,
-            ))
-            if phase == "Development":
-                development_brier[variant].extend(score.brier for score in scores)
+        phase = "Development" if target.day < split.holdout_start else "Holdout"
+        forecasts.append(replay_date(draws, inputs, target, config, variant=MODEL_NAME, phase=phase))
         if progress and (index == 1 or index % 25 == 0 or index == len(eligible)):
             progress(f"Scored {index}/{len(eligible)} eligible dates through {target.day}")
-    assert selected is not None
-    return BacktestResult(inputs, holdout_start, selected, tuple(forecasts))
+    return BacktestResult(inputs, split.holdout_start, MODEL_NAME, tuple(forecasts))
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
@@ -272,9 +297,15 @@ def percentile(values: list[float], fraction: float) -> float | None:
 def paired_intervals(
     result: BacktestResult, config: BacktestConfig
 ) -> list[tuple[str, float, float | None, float | None]]:
+    return paired_holdout_intervals(result.forecasts, config)
+
+
+def paired_holdout_intervals(
+    forecasts: tuple[DateForecast, ...], config: BacktestConfig,
+) -> list[tuple[str, float, float | None, float | None]]:
     """Bootstrap paired holdout deltas in contiguous blocks of whole dates."""
     deltas = []
-    for forecast in result.forecasts:
+    for forecast in forecasts:
         if forecast.phase != "Holdout":
             continue
         scores = forecast.scores

@@ -2,11 +2,15 @@
 
 ## Product and current state
 
-iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. The planned application interface is a local CLI for researchers and contributors who want to validate history, run experiments, inspect forecasts, and reproduce results.
+iLotto is a Python project for exploring how an LSTM forecasts Romanian Lotto 6/49 draws and how those forecasts compare with fair-draw baselines. It provides a local CLI for researchers and contributors and a Windows desktop GUI for comparing feature sets.
 
 The package provides `from ilotto.models import LottoLSTM`, ported from the standalone `lotto_ltsm` model at revision `af6d444`. The caller supplies a tensor shaped `(batch, sequence_length, input_size)`. The model returns logits shaped `(batch, 49)`, with columns ordered by number from 1 through 49.
 
-The CLI reconciles local history with the official monthly archive, replays a verified snapshot with one fresh fit per eligible date, and prepares report tables from saved results. The [project README](../README.md) describes the workflow and Excel export.
+The CLI reconciles local history with the official monthly archive, refits a single 343-input freshness LSTM per eligible date, and prepares report tables from saved results. The [project README](../README.md) describes the workflow and Excel export.
+
+The exhaustive input sweep replays all 63 nonempty subsets of the six-input catalog with shared cutoffs and baselines. It saves the development ranking and all holdout results in one experiment directory.
+
+The [desktop GUI](../docs/source/desktop.rst) uses the Notes stack with pywebview and WebView2. It scores named, non-overlapping groups of inputs on the same development and holdout dates and reopens versioned comparison runs. The optional PyInstaller build produces a portable Windows x64 executable.
 
 Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 
@@ -28,7 +32,7 @@ Start with Python 3.12, `uv`, and CPU-first PyTorch. The [architecture guide](AI
 | `lotto_nn` | Secondary reference for managing runs, interpreting experiment results, and ranking tickets | `README.md` and `docs/statements-and-neural-training.md` |
 | `rand_ai` | Secondary reference for draw exploration and candidate statistical signals such as freshness and proximity | `README.md` and `docs/app/index.md` |
 
-On the current Windows workspace, the reference checkouts are at `D:\code_py\lotto_ltsm`, `C:\code_py_ai\lotto_nn`, and `C:\code_py\rand_ai`. Treat them as optional design references for iLotto. Dashboards, desktop presentation, strategy portfolios, and executable packaging are possible follow-up work.
+On the current Windows workspace, the reference checkouts are at `D:\code_py\lotto_ltsm`, `C:\code_py_ai\lotto_nn`, and `C:\code_py\rand_ai`. The desktop host and frontend toolchain follow `D:\code_py\notes`.
 
 ## Open choices
 

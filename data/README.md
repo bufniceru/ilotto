@@ -8,5 +8,6 @@ through 49.
 Reconciliation publishes a separate `verified_history.yaml` and
 `reconciliation.json` in a new run directory. The verified history records
 the official main and supplementary order. The sidecar records month coverage,
-both fingerprints, and original and official draw keys. Use this pair for
-backtesting. See the [CLI workflow](../README.md#reconcile-history-and-run-the-replay).
+both fingerprints, and original and official draw keys. Bundle the pair with
+`ilotto history bundle --history PATH` to get one JSON file accepted by the
+GUI and backtest CLI. See the [history workflow](../docs/source/getting-started.rst).

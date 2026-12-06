@@ -93,8 +93,8 @@ def _forecast_tables(result: BacktestResult, draws: tuple[Draw, ...]) -> tuple[l
             "Predicted ticket", "Matched numbers", "Hits", "Uniform ticket", "Uniform hits",
             "Brier", "Fair Brier", "Log loss", "Fair log loss", "Fair hit mean",
         ), history_rows, table_formats,
-            "Each date uses a single cutoff before its first draw. Scored rows show the selected model."),
-        Table("Forecasts", "Per-draw scores and marginal estimates by model", (
+            "Each date uses a single cutoff before its first draw. Scored rows show the prediction used for reporting."),
+        Table("Forecasts", "Per-draw scores and marginal estimates", (
             "Date", "Draw ID", "Draw key", "Phase", "Model", "Cutoff date", "Last training draw",
             "Training targets", "Fit seed", "Fit seconds", "Predicted ticket", "Matched numbers",
             "Hits", "Uniform ticket", "Uniform hits", "Brier", "Fair Brier", "Log loss",
@@ -147,6 +147,9 @@ def _feature_table(draws: tuple[Draw, ...], features: FeatureHistory) -> Table:
         features.unseen.tolist(), features.ewma.tolist(),
     )
     short_counts, long_counts = (counts.int().tolist() for counts in features.counts)
+    history_rates = (
+        features.full_history_frequency.tolist() if features.full_history_frequency is not None else None
+    )
     short, long = features.windows
     for i, draw in enumerate(draws):
         short_coverage, long_coverage = min(short, i + 1), min(long, i + 1)
@@ -154,19 +157,29 @@ def _feature_table(draws: tuple[Draw, ...], features: FeatureHistory) -> Table:
         for number, (hit, age, unknown, weight, short_count, long_count) in enumerate(
             zip(hits[i], ages[i], unseen[i], ewma[i], short_counts[i], long_counts[i]), 1
         ):
-            rows.append((
+            row: tuple[Cell, ...] = (
                 draw.key, day, number, hit, short_coverage, short_count,
                 short_count / short if short_coverage == short else None, long_coverage, long_count,
                 long_count / long if long_coverage == long else None, None if unknown else age,
                 unknown, i + 1 if unknown else None, age / (age + HALF_LIFE),
                 None if unknown else 2 ** (-age / HALF_LIFE), weight,
-            ))
-    return Table("Feature History", "Per-number features after each draw", (
+            )
+            if history_rates is not None:
+                row += (history_rates[i][number - 1],)
+            rows.append(row)
+    columns: tuple[str, ...] = (
         "After draw", "Date", "Number", "Hit", f"Coverage {short}", f"Count {short}",
         f"Frequency {short}", f"Coverage {long}", f"Count {long}", f"Frequency {long}",
         "Age", "Unseen", "Unseen age lower bound", "Scaled age", "Last-hit freshness", "EWMA",
-    ), rows, {"Date": DATE_FORMAT, f"Frequency {short}": RATE_FORMAT, f"Frequency {long}": RATE_FORMAT,
-              "Last-hit freshness": RATE_FORMAT, "EWMA": RATE_FORMAT, "Scaled age": "0.0000"},
+    )
+    formats = {
+        "Date": DATE_FORMAT, f"Frequency {short}": RATE_FORMAT, f"Frequency {long}": RATE_FORMAT,
+        "Last-hit freshness": RATE_FORMAT, "EWMA": RATE_FORMAT, "Scaled age": "0.0000",
+    }
+    if history_rates is not None:
+        columns += ("Full-history frequency",)
+        formats["Full-history frequency"] = RATE_FORMAT
+    return Table("Feature History", "Per-number features after each draw", columns, rows, formats,
         "Ages are in draws. An unseen number has an unknown age and a zero model input with the mask set.")
 
 
@@ -201,7 +214,9 @@ def _run_info(manifest: dict[str, Any], config: BacktestConfig) -> Table:
         ("Original data SHA-256", manifest["original_sha256"]),
         ("Verified data SHA-256", manifest["history_sha256"]),
         ("First forecast", manifest["first_forecast"]), ("Holdout starts", manifest["holdout_start"]),
-        ("Cutoff", manifest["date_cutoff"]), ("Selected feature set", manifest["selected"]),
+        ("Cutoff", manifest["date_cutoff"]), ("Forecast model", manifest["selected"]),
+        ("Inputs per draw", manifest["features"][manifest["selected"]]),
+        ("Training objective", manifest.get("training_objective", "Binary cross-entropy")),
         ("Fair marginal probability", FAIR_PROBABILITY), ("Fair expected ticket hits", FAIR_HITS),
         ("Half-life in draws", HALF_LIFE), ("Model", manifest["model"]),
         ("Python", manifest["python"]), ("PyTorch", manifest["torch"]), ("Device", manifest["device"]),
@@ -211,6 +226,8 @@ def _run_info(manifest: dict[str, Any], config: BacktestConfig) -> Table:
         ("Bootstrap seed", config.seed + 20_003), ("Audit seed", config.seed + 30_007),
         ("Fair histories", AUDIT_SIMULATIONS),
     ]
+    if "ticket_rank_weight" in manifest:
+        rows.append(("Ticket ranking loss weight", manifest["ticket_rank_weight"]))
     rows.extend(
         (name.replace("_", " ").capitalize(), ", ".join(map(str, value)) if isinstance(value, tuple) else value)
         for name, value in asdict(config).items()

@@ -10,11 +10,15 @@ Occurrence and frequency
 ------------------------
 
 The occurrence value is 1 when a number appears in the draw and 0 otherwise.
-Each draw supplies exactly six hits. A frequency is the number of hits in the
+Each draw supplies exactly six hits. A rolling frequency is the number of hits in the
 last 20 or 100 draws divided by that window's length, including the draw that
 ends the window. **Feature History** records the observed coverage and counts
 while a window fills. The corresponding frequency is blank until the full
 window is available.
+
+The full-history frequency divides a number's cumulative hits by the number
+of observed draws through that feature row. Each draw receives equal weight.
+**Feature History** shows this rate in **Full-history frequency**.
 
 Last-hit age and freshness
 --------------------------
@@ -51,38 +55,37 @@ An observation's contribution has a half-life of ten draws. The last-hit
 freshness score uses the latest hit's age. EWMA incorporates earlier hits as
 well.
 
-The four model input sets
--------------------------
+Inputs to the freshness LSTM
+----------------------------
 
-The replay compares four nested feature sets. Each row in the table adds to
-the preceding row, so the development comparison measures the effect of
-including additional inputs.
+One LSTM receives all seven feature blocks together. Each feature row has
+343 values, with 49 values per block.
 
 .. list-table::
    :header-rows: 1
-   :widths: 23 54 23
+   :widths: 55 45
 
-   * - Input set
-     - Features added
+   * - Feature block
      - Inputs per draw
    * - Occurrence
-     - Hit indicators
      - 49
-   * - Frequency
-     - 20- and 100-draw frequencies
-     - 147
-   * - Age
-     - Scaled age and the unseen-number mask
-     - 245
+   * - 20-draw frequency
+     - 49
+   * - 100-draw frequency
+     - 49
+   * - Scaled age
+     - 49
+   * - Unseen-number mask
+     - 49
    * - EWMA
-     - Exponentially weighted frequency
-     - 294
+     - 49
+   * - Full-history frequency
+     - 49
 
-Every model receives a 20-step sequence of these rows. The comparison uses
-the same eligible dates for all four input sets. To supply all 20 feature
-rows with complete frequency windows takes at least ``100 + 20 - 1 = 119``
-earlier draws. The replay also requires 64 eligible earlier training
-targets before it issues a forecast.
+The LSTM receives a 20-step sequence of these rows. Supplying all 20 rows
+with complete frequency windows takes at least ``100 + 20 - 1 = 119`` earlier
+draws. The replay also requires 64 eligible earlier training targets before
+it issues a forecast.
 
 The forecast cutoff is the start of the target date in Europe/Bucharest.
 Main and supplementary draws on that date use the same earlier sequence.

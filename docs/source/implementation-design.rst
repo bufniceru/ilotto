@@ -2,8 +2,9 @@ Implementation design
 =====================
 
 The CLI coordinates importable Python modules. Reconciliation establishes the
-historical record. The replay builds causal features, fits and scores models,
-and saves its outputs. The Excel exporter reads the saved results.
+historical record. The replay builds causal features, fits and scores one
+full-input LSTM per eligible date, and saves its outputs. The Excel exporter
+reads the saved results.
 
 .. code-block:: text
 
@@ -59,7 +60,10 @@ The verified snapshot gets its own directory. Its sidecar records monthly
 coverage, official links, retrieval times, row-level changes, and SHA-256
 fingerprints. Documented months without draws remain in the coverage
 evidence. The replay checks the snapshot bytes, draw count, month coverage,
-and official rows against that sidecar before fitting.
+and official rows against that sidecar before fitting. A verified JSON bundle
+contains the draw rows and the same reconciliation evidence. Its snapshot
+fingerprint covers the draw data in canonical JSON form, and its evidence
+records the source snapshot fingerprint.
 
 Progressive training and evaluation
 -----------------------------------
@@ -73,15 +77,17 @@ two draws. Each eligible date starts with a fresh fit.
 
 The default fits use a 16-unit, single-layer LSTM with 0.1 dropout, 12 epochs,
 and batches of 64. AdamW uses a learning rate of 0.003 and weight decay of
-0.01 with binary cross-entropy on the logits. The default base seed is 42.
-The fit seed adds the target date's ordinal, and the CLI defaults to four CPU
-threads.
+0.01. The training loss combines binary cross-entropy on the 49 logits with
+a ranking loss weighted by 0.25. For each training draw, the ranking term
+averages the softplus of the score differences between the six highest-scoring
+wrong picks and the six winning numbers. This encourages the winners to rank
+higher near the ticket cutoff. The default base seed is 42. The fit seed adds
+the target date's ordinal, and the CLI defaults to four CPU threads.
 
-The final 20% of unique draw dates, rounded up, form the holdout. The
-development replay compares all four feature sets on the same eligible
-draws. It selects the lowest mean Brier score and breaks ties in favor of
-fewer inputs. During holdout, the selected set is refitted on each date as
-earlier results become available.
+The final 20% of unique draw dates, rounded up, form the holdout. The same
+343-input model and training objective apply throughout both periods. During
+holdout, each refit uses the outcomes from earlier dates as they become
+available.
 
 Scoring and baselines
 ---------------------
@@ -103,8 +109,12 @@ Reports and reproducibility
 ---------------------------
 
 The run manifest records the history and forecasts fingerprints, split
-dates, model settings, seed, software versions, and replay runtime. The
-reporting step reads that saved run and generates the workbook tables.
+dates, model settings, training objective, seed, software versions, and
+replay runtime. Versions 3 and 4 record 343 inputs per draw. Version 3 saves
+the YAML and evidence files, and version 4 saves the verified JSON bundle.
+Reporting also reads the 294-input single-model runs in version 2 and the
+original feature-set comparisons in version 1. The draw history view uses the
+recorded selection from each run.
 
 The occurrence diagnostics include frequencies, open and completed gaps,
 gap survival, age-specific hit rates, time blocks, streaks, transitions,

@@ -4,3 +4,7 @@
 __pycache__/
 /docs/build/
 /outputs/
+/build/
+/dist/
+/frontend/node_modules/
+/src/ilotto/gui_assets/

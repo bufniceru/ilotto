@@ -5,6 +5,9 @@ Step 2. Reconcile Lotto history, backtest freshness inputs, and export Excel
 connected it to the verified Romanian Lotto 6/49 archive and recorded the
 results in a reproducible workbook.
 
+This page records the original four-variant run. See
+:doc:`implementation-design` for the current single-model replay.
+
 Plan
 ----
 

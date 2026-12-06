@@ -7,10 +7,18 @@ from pathlib import Path
 import pytest
 import torch
 
-from ilotto.backtest import BacktestConfig, fit_on_date, fixed_sum_marginals, prepare_replay, run_backtest
+from ilotto.backtest import (
+    MODEL_NAME,
+    BacktestConfig,
+    _training_loss,
+    fit_on_date,
+    fixed_sum_marginals,
+    prepare_replay,
+    run_backtest,
+)
 from ilotto.diagnostics import fair_audit, gap_survival
-from ilotto.features import build_features
-from ilotto.history import FAIR_PROBABILITY, Draw, History, VerifiedHistory
+from ilotto.features import FEATURE_COUNT, build_features
+from ilotto.history import DRAW_SIZE, FAIR_PROBABILITY, NUMBERS, Draw, History, VerifiedHistory
 
 
 def _synthetic_draws() -> tuple[Draw, ...]:
@@ -29,19 +37,27 @@ def _test_config() -> BacktestConfig:
                           epochs=1, batch_size=4, threads=1, bootstrap_samples=20)
 
 
-def test_features_handle_unseen_numbers_and_ewma() -> None:
+def test_features_handle_unseen_numbers_and_full_history() -> None:
     first = Draw(date(2000, 1, 1), 1, (1, 2, 3, 4, 5, 6))
     draws = (
         first,
         Draw(date(2000, 1, 2), 1, (2, 3, 4, 5, 6, 7)),
         Draw(date(2000, 1, 3), 1, (1, 2, 3, 4, 5, 6)),
     )
-    features = build_features(draws, (2, 4))
+    features = build_features(draws, (1, 2))
     assert features.hits.sum(dim=1).tolist() == [6, 6, 6]
     assert features.ages[:, 0].tolist() == [0, 1, 0]
     assert features.unseen[:, 6].tolist() == [True, False, False]
-    assert features.counts[0][:, 0].tolist() == [1, 1, 1]
-    assert features.counts[1][:, 0].tolist() == [1, 1, 2]
+    assert features.counts[0][:, 0].tolist() == [1, 0, 1]
+    assert features.counts[1][:, 0].tolist() == [1, 1, 1]
+    cumulative = features.full_history_frequency
+    assert cumulative is not None
+    assert cumulative[:, 0].tolist() == pytest.approx([1.0, 0.5, 2 / 3])
+    assert cumulative[:, -1].tolist() == [0.0, 0.0, 0.0]
+    torch.testing.assert_close(features.values[:, -NUMBERS:], cumulative)
+    previous = build_features(draws, (1, 2), include_full_history_frequency=False)
+    assert previous.full_history_frequency is None
+    torch.testing.assert_close(previous.values, features.values[:, :-NUMBERS])
     alpha = 1 - 2**(-1/10)
     first_ewma = alpha + (1 - alpha) * FAIR_PROBABILITY
     assert features.ewma[1, 0].item() == pytest.approx((1 - alpha) * first_ewma)
@@ -52,6 +68,7 @@ def test_same_date_and_future_results_cannot_change_a_past_forecast() -> None:
     config = _test_config()
     draws = _synthetic_draws()
     before = prepare_replay(draws, config)
+    assert before.training.shape[1:] == (config.sequence_length, FEATURE_COUNT)
     assert before.dates[5].window_start is None
     assert before.dates[6].window_start == 3
     target = before.dates[8]
@@ -61,16 +78,16 @@ def test_same_date_and_future_results_cannot_change_a_past_forecast() -> None:
     edited.append(replace(draws[-1], day=draws[-1].day + timedelta(days=1)))
     after = prepare_replay(tuple(edited), config)
     torch.testing.assert_close(before.features.values[:target.start], after.features.values[:target.start])
-    torch.testing.assert_close(before.training["EWMA"][:target.train_count],
-                               after.training["EWMA"][:target.train_count])
-    assert fit_on_date(before, target, "EWMA", config)[0] == fit_on_date(
-        after, after.dates[8], "EWMA", config
+    torch.testing.assert_close(before.training[:target.train_count],
+                               after.training[:target.train_count])
+    assert fit_on_date(before, target, config)[0] == fit_on_date(
+        after, after.dates[8], config
     )[0]
-    later_sequences = before.training["EWMA"][target.train_count:target.train_count + 2]
+    later_sequences = before.training[target.train_count:target.train_count + 2]
     torch.testing.assert_close(later_sequences[0], later_sequences[1])
 
 
-def test_synthetic_replay_scores_one_forecast_per_date_and_selects_one_holdout_variant() -> None:
+def test_synthetic_replay_scores_one_full_input_forecast_per_date() -> None:
     torch.set_num_threads(1)
     draws = _synthetic_draws()
     history = History(Path("synthetic-history.yaml"), "synthetic", draws, True)
@@ -79,12 +96,28 @@ def test_synthetic_replay_scores_one_forecast_per_date_and_selects_one_holdout_v
         run_backtest(history, config)
     result = run_backtest(VerifiedHistory(history, {}), config)
     double = [f for f in result.forecasts if f.date.day == date(2000, 1, 9)]
-    assert len(double) == 4 and all(len(f.scores) == 2 for f in double)
-    assert len({f.uniform_ticket for f in double}) == 1
-    holdout = [f for f in result.forecasts if f.phase == "Holdout"]
-    assert {f.variant for f in holdout} == {result.selected}
+    assert len(double) == 1 and len(double[0].scores) == 2
+    assert [f.date for f in result.forecasts] == [
+        target for target in result.inputs.dates
+        if target.window_start is not None and target.train_count >= config.min_train_targets
+    ]
+    assert {f.phase for f in result.forecasts} == {"Development", "Holdout"}
+    assert result.selected == MODEL_NAME and {f.variant for f in result.forecasts} == {MODEL_NAME}
     assert all(len(set(f.ticket)) == 6 and math.isclose(sum(f.probabilities), 6) for f in result.forecasts)
     assert all(0 <= score.brier <= 1 for f in result.forecasts for score in f.scores)
+
+
+def test_ticket_loss_emphasizes_the_strongest_wrong_picks() -> None:
+    logits = torch.linspace(-2, 2, NUMBERS).unsqueeze(0).requires_grad_()
+    labels = torch.zeros_like(logits)
+    labels[:, :DRAW_SIZE] = 1
+    marginal_loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, labels)
+    marginal_gradient, = torch.autograd.grad(marginal_loss, logits)
+    ticket_gradient, = torch.autograd.grad(_training_loss(logits, labels), logits)
+    extra = ticket_gradient - marginal_gradient
+    assert (extra[:, :DRAW_SIZE] < 0).all()
+    assert (extra[:, -DRAW_SIZE:] > 0).all()
+    torch.testing.assert_close(extra[:, DRAW_SIZE:-DRAW_SIZE], torch.zeros_like(extra[:, DRAW_SIZE:-DRAW_SIZE]))
 
 
 def test_marginals_and_censored_gap_survival() -> None:
