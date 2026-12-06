@@ -8,7 +8,7 @@ The current package provides `from ilotto.models import LottoLSTM`, ported from 
 
 Use `uv sync --locked` to install the package and `uv run --locked pytest` to run its CPU tests. Test tensors are generated in memory.
 
-The `codex/affinity-shrinkage-research` branch adds the experimental `ilotto prepare` and `ilotto backtest` commands for comparing overlap blends and scoring the frozen selection. The Frequency candidate requires 527 fresh verified draws for its paired adoption gate. The selection, history, and provenance travel together in the saved run.
+The experimental CLI provides `ilotto prepare` to compare and freeze overlap blends and `ilotto backtest` to score the frozen selection. The Frequency candidate requires 527 fresh verified draws for its paired adoption gate. The selection, history, and provenance travel together in the saved run.
 
 ## First version
 
